@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #include "record.h"
 
@@ -49,6 +50,31 @@ int storage_list_files(void (*out)(void *ctx, const char *fmt, ...), void *ctx);
 
 /* Delete all record files, boot.log and erase the mirror. Sequence restarts at 0. */
 int storage_erase_all(void);
+
+/*
+ * LittleFS append diagnostics (field units lost hours of records from the
+ * record file while the mirror kept them). Every append is checked: an error
+ * code, or a "successful" write that did not grow the file (silent loss),
+ * counts as a failure and is retried after 0 ms and 1 s. The counters are
+ * persisted in the settings key sgs/fsfail and cleared by storage_erase_all().
+ */
+struct storage_fs_stats {
+	uint32_t fails;      /* appends whose first attempt failed */
+	uint32_t silent;     /* ... of which the write reported OK but the file did not grow */
+	uint32_t retry_ok;   /* recovered by a retry */
+	uint32_t lost;       /* every attempt failed: record is in the mirror only */
+	int32_t last_err;    /* error of the latest failed first attempt */
+	uint32_t last_seq;   /* record seq of that failure */
+	uint32_t last_epoch; /* record time of that failure (0 = clock unset) */
+	uint32_t first_seq;  /* seq of the first failure since the counters were cleared */
+};
+
+/* Load the persisted counters (after the settings subsystem is up). */
+void storage_stats_load(void);
+void storage_fs_stats_get(struct storage_fs_stats *out);
+
+/* Distinct error for the silent-loss case (write OK, file size unchanged). */
+#define STORAGE_ERR_SILENT (-EILSEQ)
 
 /*
  * Boot log: one text line per boot in "/lfs1/boot.log" (diag.c). Rotated to

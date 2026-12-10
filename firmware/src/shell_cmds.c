@@ -499,6 +499,17 @@ static int cmd_rec_count(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "last: seq=%u %s dist=%u cm vbat=%u mV flags=0x%02x",
 			    last.seq, ts, last.dist_median_cm, last.vbat_end_mv, last.flags);
 	}
+
+	struct storage_fs_stats st;
+
+	storage_fs_stats_get(&st);
+	shell_print(sh, "fs append: fails=%u (silent %u)  retry ok=%u  lost=%u", st.fails,
+		    st.silent, st.retry_ok, st.lost);
+	if (st.fails) {
+		time_format(st.last_epoch, ts, sizeof(ts));
+		shell_print(sh, "  first fail seq=%u  last fail seq=%u %s err=%d", st.first_seq,
+			    st.last_seq, ts, st.last_err);
+	}
 	return 0;
 }
 

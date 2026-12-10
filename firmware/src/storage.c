@@ -6,6 +6,7 @@
 #include <zephyr/fs/littlefs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -33,6 +34,55 @@ static bool mirror_full_warned;
 static uint32_t record_count;
 static uint32_t next_seq;
 static K_MUTEX_DEFINE(lock);
+
+/* ---- append diagnostics (storage.h) ---- */
+
+#define FSSTAT_KEY "sgs/fsfail"
+static struct storage_fs_stats fsst;
+static bool fsst_loaded;
+
+static int sgs_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	if (strcmp(name, "fsfail") == 0 && len == sizeof(fsst)) {
+		return read_cb(cb_arg, &fsst, len) == (ssize_t)len ? 0 : -EIO;
+	}
+	return -ENOENT;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(sgs, "sgs", NULL, sgs_set, NULL, NULL);
+
+void storage_stats_load(void)
+{
+	int ret = settings_load_subtree("sgs");
+
+	if (ret) {
+		LOG_ERR("load sgs: %d", ret);
+	}
+	fsst_loaded = true;
+	if (fsst.fails) {
+		LOG_WRN("LittleFS append failures so far: %u (silent %u, retry ok %u, lost %u), "
+			"last err %d at seq %u", fsst.fails, fsst.silent, fsst.retry_ok, fsst.lost,
+			fsst.last_err, fsst.last_seq);
+	}
+}
+
+static void fsst_save(void)
+{
+	if (!fsst_loaded) {
+		return;
+	}
+	int ret = settings_save_one(FSSTAT_KEY, &fsst, sizeof(fsst));
+
+	if (ret) {
+		LOG_ERR("save %s: %d", FSSTAT_KEY, ret);
+	}
+}
+
+void storage_fs_stats_get(struct storage_fs_stats *out)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	*out = fsst;
+	k_mutex_unlock(&lock);
+}
 
 /* ---- mirror ---- */
 
@@ -143,13 +193,33 @@ static void record_file_name(uint32_t epoch, char *buf, size_t len)
 	}
 }
 
-static int lfs_append(const struct record *r, const uint8_t buf[RECORD_SIZE])
+static int file_size(const char *name, size_t *size)
+{
+	struct fs_dirent st;
+	int ret = fs_stat(name, &st);
+
+	if (ret == -ENOENT) {
+		*size = 0;
+		return 0;
+	}
+	if (ret == 0) {
+		*size = st.size;
+	}
+	return ret;
+}
+
+/* One append attempt; the file must grow by exactly one record. */
+static int lfs_append_once(const char *name, const uint8_t buf[RECORD_SIZE])
 {
 	struct fs_file_t f;
-	char name[40];
-	int ret;
+	size_t before, after;
+	int ret, ret_close;
 
-	record_file_name(r->epoch, name, sizeof(name));
+	ret = file_size(name, &before);
+	if (ret) {
+		LOG_ERR("stat %s: %d", name, ret);
+		return ret;
+	}
 	fs_file_t_init(&f);
 	ret = fs_open(&f, name, FS_O_CREATE | FS_O_WRITE | FS_O_APPEND);
 	if (ret) {
@@ -165,7 +235,67 @@ static int lfs_append(const struct record *r, const uint8_t buf[RECORD_SIZE])
 	} else {
 		ret = 0;
 	}
-	(void)fs_close(&f);
+	ret_close = fs_close(&f);
+	if (ret_close) {
+		/* close = sync: the data is committed here, so its error counts */
+		LOG_ERR("close %s: %d", name, ret_close);
+		ret = ret ? ret : ret_close;
+	}
+	if (ret) {
+		return ret;
+	}
+	ret = file_size(name, &after);
+	if (ret) {
+		LOG_ERR("stat after write %s: %d", name, ret);
+		return ret;
+	}
+	if (after != before + RECORD_SIZE) {
+		LOG_ERR("silent loss %s: size %u -> %u after a successful write", name,
+			(unsigned int)before, (unsigned int)after);
+		return STORAGE_ERR_SILENT;
+	}
+	return 0;
+}
+
+/* Called with `lock` held. */
+static int lfs_append(const struct record *r, const uint8_t buf[RECORD_SIZE])
+{
+	static const uint16_t retry_delay_ms[] = {0, 1000};
+	char name[40];
+	int first, ret;
+
+	record_file_name(r->epoch, name, sizeof(name));
+	first = lfs_append_once(name, buf);
+	if (first == 0) {
+		return 0;
+	}
+
+	if (fsst.fails == 0) {
+		fsst.first_seq = r->seq;
+	}
+	fsst.fails++;
+	if (first == STORAGE_ERR_SILENT) {
+		fsst.silent++;
+	}
+	fsst.last_err = first;
+	fsst.last_seq = r->seq;
+	fsst.last_epoch = r->epoch;
+
+	ret = first;
+	for (size_t i = 0; i < ARRAY_SIZE(retry_delay_ms) && ret; i++) {
+		k_sleep(K_MSEC(retry_delay_ms[i]));
+		ret = lfs_append_once(name, buf);
+	}
+	if (ret == 0) {
+		fsst.retry_ok++;
+		LOG_WRN("record %u: LittleFS append recovered on retry (first error %d)", r->seq,
+			first);
+	} else {
+		fsst.lost++;
+		LOG_ERR("record %u: LittleFS append failed (%d, then %d) - mirror only", r->seq,
+			first, ret);
+	}
+	fsst_save();
 	return ret;
 }
 
@@ -385,6 +515,8 @@ int storage_erase_all(void)
 	mirror_full_warned = false;
 	record_count = 0;
 	next_seq = 0;
+	memset(&fsst, 0, sizeof(fsst));
+	fsst_save();
 out:
 	k_mutex_unlock(&lock);
 	return ret;
