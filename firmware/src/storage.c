@@ -399,6 +399,24 @@ uint32_t storage_next_seq(void)
 	return next_seq;
 }
 
+int storage_mirror_read_raw(uint32_t slot, uint8_t *buf, uint32_t n, uint32_t *used)
+{
+	int ret = 0;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	if (used) {
+		*used = mirror_write_idx;
+	}
+	if (mirror == NULL || slot >= mirror_write_idx) {
+		n = 0;
+	} else {
+		n = MIN(n, mirror_write_idx - slot);
+		ret = flash_area_read(mirror, (off_t)slot * RECORD_SIZE, buf, n * RECORD_SIZE);
+	}
+	k_mutex_unlock(&lock);
+	return ret ? ret : (int)n;
+}
+
 int storage_mirror_read(uint32_t idx, struct record *r)
 {
 	uint8_t buf[RECORD_SIZE];

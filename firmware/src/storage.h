@@ -37,6 +37,12 @@ uint32_t storage_next_seq(void);
 /* Mirror access: idx 0 = oldest. Returns -ENOENT past the end, -EBADMSG for a bad slot. */
 int storage_mirror_read(uint32_t idx, struct record *r);
 uint32_t storage_mirror_count(void);
+/*
+ * Raw mirror slots for the BLE read-out (smp_mgmt.c): copies up to `n` slots
+ * starting at `slot` and returns how many were read (0 past the end), or a
+ * negative errno. `*used` (optional) gets the number of written slots.
+ */
+int storage_mirror_read_raw(uint32_t slot, uint8_t *buf, uint32_t n, uint32_t *used);
 uint32_t storage_mirror_capacity(void);
 
 /* Newest stored record (from the mirror). -ENOENT if none. */

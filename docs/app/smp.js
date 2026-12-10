@@ -31,15 +31,22 @@ class SMPClient {
     this.os = new OSGroup(this);
     this.fs = new FSGroup(this);
     this.settings = new SettingsGroup(this);
+    this.mirror = new MirrorGroup(this);
   }
 
   async connect(device) {
     this.device = device;
-    device.addEventListener('gattserverdisconnected', () => { this.log('SMP: disconnected'); this._failAll(new Error('disconnected')); });
+    /* Chrome hands back the same characteristic object on a reconnect: drop our
+       listener when the link goes, or every later response is parsed twice. */
+    device.addEventListener('gattserverdisconnected', () => {
+      this.log('SMP: disconnected'); this._failAll(new Error('disconnected'));
+      if (this.chr && this._onChr) this.chr.removeEventListener('characteristicvaluechanged', this._onChr);
+    }, { once: true });
     const server = await device.gatt.connect();
     const svc = await server.getPrimaryService(SMP_SERVICE);
     this.chr = await svc.getCharacteristic(SMP_CHAR);
-    this.chr.addEventListener('characteristicvaluechanged', ev => this._onNotify(new Uint8Array(ev.target.value.buffer)));
+    this._onChr = ev => this._onNotify(new Uint8Array(ev.target.value.buffer));
+    this.chr.addEventListener('characteristicvaluechanged', this._onChr);
     await this.chr.startNotifications();
     this.log('SMP: connected');
   }
@@ -142,6 +149,26 @@ class FSGroup {
       if (onProgress) onProgress(off, bytes.length);
       if (bytes.length === 0) break;
     }
+  }
+}
+
+/* SnowGauge application group 64: record mirror read-out (firmware/src/smp_mgmt.c). */
+const SG_GROUP = 64;
+class MirrorGroup {
+  constructor(c) { this.c = c; }
+  /* Whole mirror as bytes (40-byte slots). Throws SMPError(ENOTSUP) on firmware without it. */
+  async download(onProgress) {
+    const parts = []; let slot = 0, total = null, len = 0;
+    while (total === null || slot < total) {
+      const r = await this.c.request(SMP_OP.READ, SG_GROUP, 0, { off: slot }, 10000);
+      total = r.total;
+      const data = r.data || new Uint8Array(0);
+      if (data.length === 0) break;
+      parts.push(data); len += data.length; slot += data.length / 40;
+      if (onProgress) onProgress(slot, total);
+    }
+    const out = new Uint8Array(len); let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
+    return out;
   }
 }
 

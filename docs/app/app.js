@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '2026-09-11c';
+const APP_VERSION = '2026-12-10a';
 
 /* ---------- project schemas ---------- */
 
@@ -373,6 +373,7 @@ async function downloadAll() {
       state.records.push(...records);
       log(`${f.name.split('/').pop()}: ${records.length} 件 (${((Date.now() - t0) / 1000).toFixed(1)} 秒)`);
     }
+    await mergeMirror();
     state.records.sort((a, b) => (a.epoch - b.epoch) || (a.seq - b.seq));
     $('dl-progress').textContent = `合計 ${state.records.length} 件`;
     renderData();
@@ -384,6 +385,29 @@ async function downloadAll() {
     } else log('レコードがありません（CSV は作成しません）');
     state.downloadedThisSession = true;
   }
+}
+/*
+ * The record files have lost stretches of records on some units while the
+ * internal-flash mirror kept them all, so read the mirror too and add what
+ * the files lack. Older firmware has no mirror command: skip quietly.
+ */
+async function mergeMirror() {
+  let bytes;
+  try {
+    bytes = await state.smp.mirror.download((o, t) => { $('dl-progress').textContent = `控え: ${o}/${t} 件`; });
+  } catch (e) {
+    if (e.rc === 8 || e.rc === 5 || e.rc === 3) log('本体内の控えは読めません（FW が未対応）');
+    else log('本体内の控えの読み出しに失敗: ' + e.message, 'warn');
+    return;
+  }
+  state.rawFiles['mirror.bin'] = bytes;
+  const { records, bad } = decodeRecords(bytes);
+  if (bad) log(`控え: 不正レコード ${bad} 件をスキップ`, 'warn');
+  const key = r => r.seq + ':' + r.epoch;
+  const have = new Set(state.records.map(key));
+  const add = records.filter(r => !have.has(key(r)));
+  state.records.push(...add);
+  log(`控え: ${records.length} 件` + (add.length ? `（ファイルに無い ${add.length} 件を補いました）` : '（ファイルと一致）'), add.length ? 'warn' : '');
 }
 function qualityFlags(r, intervalMin, prev) {
   const q = [];

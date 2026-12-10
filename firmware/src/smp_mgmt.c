@@ -22,6 +22,15 @@
 
 #include "timekeeping.h"
 #include "cal_gatt.h"
+#include "storage.h"
+#include <zephyr/mgmt/mcumgr/mgmt/mgmt.h>
+#include <zephyr/mgmt/mcumgr/smp/smp.h>
+#include <zephyr/mgmt/mcumgr/mgmt/handlers.h>
+#include <zcbor_common.h>
+#include <zcbor_decode.h>
+#include <zcbor_encode.h>
+#include <mgmt/mcumgr/util/zcbor_bulk.h>
+#include <limits.h>
 #include <zephyr/mgmt/mcumgr/grp/fs_mgmt/fs_mgmt_callbacks.h>
 #include <string.h>
 
@@ -88,10 +97,68 @@ static struct mgmt_callback datetime_hook = {
 	.event_id = MGMT_EVT_OP_OS_MGMT_DATETIME_GET | MGMT_EVT_OP_OS_MGMT_DATETIME_SET,
 };
 
+/*
+ * Application group 64, command 0 (read): record mirror read-out.
+ *
+ * The internal-flash mirror has kept every record even where the LittleFS
+ * file lost some, so the page downloads it as well and merges by seq.
+ *   request  {"off": <slot>}
+ *   response {"off": <slot>, "total": <used slots>, "data": <bstr, whole 40-byte slots>}
+ * An empty "data" means the end. Reading up to the end unlocks ERASE like a
+ * record file download does.
+ */
+#define SG_MGMT_GROUP_ID      64
+#define SG_MGMT_ID_MIRROR     0
+#define SG_MIRROR_CHUNK_SLOTS 8
+
+static int sg_mirror_read(struct smp_streamer *ctxt)
+{
+	uint8_t data[SG_MIRROR_CHUNK_SLOTS * RECORD_SIZE];
+	zcbor_state_t *zse = ctxt->writer->zs;
+	zcbor_state_t *zsd = ctxt->reader->zs;
+	uint64_t off = ULLONG_MAX;
+	uint32_t used = 0;
+	size_t decoded;
+	int n;
+	bool ok;
+
+	struct zcbor_map_decode_key_val dec[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("off", zcbor_uint64_decode, &off),
+	};
+
+	if (zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) != 0 || off > UINT32_MAX) {
+		return MGMT_ERR_EINVAL;
+	}
+	n = storage_mirror_read_raw((uint32_t)off, data, SG_MIRROR_CHUNK_SLOTS, &used);
+	if (n < 0) {
+		LOG_ERR("mirror read at slot %u: %d", (uint32_t)off, n);
+		return MGMT_ERR_EUNKNOWN;
+	}
+	if (off + n >= used) {
+		cal_note_records_downloaded();
+	}
+	ok = zcbor_tstr_put_lit(zse, "off") && zcbor_uint64_put(zse, off) &&
+	     zcbor_tstr_put_lit(zse, "total") && zcbor_uint32_put(zse, used) &&
+	     zcbor_tstr_put_lit(zse, "data") &&
+	     zcbor_bstr_encode_ptr(zse, data, (size_t)n * RECORD_SIZE);
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
+static const struct mgmt_handler sg_mgmt_handlers[] = {
+	[SG_MGMT_ID_MIRROR] = { .mh_read = sg_mirror_read, .mh_write = NULL },
+};
+
+static struct mgmt_group sg_mgmt_group = {
+	.mg_handlers = sg_mgmt_handlers,
+	.mg_handlers_count = ARRAY_SIZE(sg_mgmt_handlers),
+	.mg_group_id = SG_MGMT_GROUP_ID,
+};
+
 static int smp_mgmt_init(void)
 {
 	mgmt_callback_register(&datetime_hook);
 	mgmt_callback_register(&fs_hook);
+	mgmt_register_group(&sg_mgmt_group);
 	return 0;
 }
 
