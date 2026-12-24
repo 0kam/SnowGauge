@@ -7,6 +7,8 @@
 #include <stdlib.h>
 
 #include "config.h"
+#include "storage.h"
+#include <zephyr/sys/crc.h>
 
 LOG_MODULE_REGISTER(config, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -107,6 +109,9 @@ static int sg_export(int (*cb)(const char *name, const void *value, size_t val_l
 	char name[40];
 
 	for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {
+		if (!strncmp(keys[i].name, "cal/", 4)) {
+			continue; /* legacy keys are read only */
+		}
 		snprintk(name, sizeof(name), "sg/%s", keys[i].name);
 		int ret = cb(name, keys[i].ptr, keys[i].size);
 
@@ -118,6 +123,71 @@ static int sg_export(int (*cb)(const char *name, const void *value, size_t val_l
 }
 
 SETTINGS_STATIC_HANDLER_DEFINE(sg, "sg", sg_get, sg_set, NULL, sg_export);
+
+/* Alternating keys: one complete previous generation survives a torn write.
+ * Never hold the config mutex while calling settings (opposite load order). */
+struct cal_log {
+	uint32_t generation;
+	uint16_t version;
+	uint16_t count;
+	struct cal_entry entries[CAL_HISTORY_COUNT];
+	uint32_t crc;
+};
+static struct cal_log history;
+static K_MUTEX_DEFINE(cal_writer);
+static const char *const cal_keys[] = {"sgz/a", "sgz/b"};
+
+static void apply_history(void)
+{
+	cfg.cal_d0_cm = history.entries[0].d0;
+	cfg.cal_theta0_cdeg = history.entries[0].tilt;
+	cfg.cal_set_epoch = history.entries[0].epoch;
+}
+
+static uint32_t cal_crc(const struct cal_log *log)
+{
+	return crc32_ieee((const uint8_t *)log, offsetof(struct cal_log, crc));
+}
+
+static void load_history(void)
+{
+	struct cal_log log;
+	bool found = false;
+
+	for (int i = 0; i < ARRAY_SIZE(cal_keys); i++) {
+		ssize_t n = settings_load_one(cal_keys[i], &log, sizeof(log));
+
+		if (!n || n == -ENOENT) {
+			continue;
+		}
+		found = true;
+		if (n != sizeof(log) || log.version != 1 || !log.count ||
+		    log.count > CAL_HISTORY_COUNT || log.crc != cal_crc(&log)) {
+			LOG_ERR("invalid calibration bank %d", i);
+			continue;
+		}
+		if (log.generation > history.generation) {
+			history = log;
+		}
+	}
+	if (found) {
+		apply_history(); /* no valid bank: fail closed, never revive stale legacy keys */
+	} else if (cfg.cal_d0_cm) {
+		history.entries[0] = (struct cal_entry){cfg.cal_d0_cm, cfg.cal_theta0_cdeg,
+						       cfg.cal_set_epoch, UINT32_MAX};
+		history.count = 1;
+	}
+}
+
+int config_cal_history(struct cal_entry out[CAL_HISTORY_COUNT])
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	memcpy(out, history.entries, sizeof(history.entries));
+	int count = history.count;
+
+	k_mutex_unlock(&lock);
+	return count;
+}
 
 int config_init(void)
 {
@@ -132,6 +202,7 @@ int config_init(void)
 		LOG_ERR("settings load: %d", ret);
 		return ret;
 	}
+	load_history();
 	LOG_INF("schedule %02u:%02u-%02u:%02u every %u min (tz %+d min); d0=%u cm theta0=%d.%02d deg",
 		cfg.sched_start_min / 60, cfg.sched_start_min % 60, cfg.sched_end_min / 60,
 		cfg.sched_end_min % 60, cfg.sched_interval_min, cfg.tz_min, cfg.cal_d0_cm,
@@ -153,7 +224,10 @@ int config_set(const struct app_config *in)
 	k_mutex_lock(&lock, K_FOREVER);
 	struct app_config saved = cfg;
 
-	cfg = *in;
+	cfg.sched_start_min = in->sched_start_min;
+	cfg.sched_end_min = in->sched_end_min;
+	cfg.sched_interval_min = in->sched_interval_min;
+	cfg.tz_min = in->tz_min;
 	if (!validate()) {
 		cfg = saved;
 		k_mutex_unlock(&lock);
@@ -169,26 +243,35 @@ int config_set(const struct app_config *in)
 
 int config_set_cal(uint16_t d0_cm, int16_t theta0_cdeg, uint32_t epoch)
 {
-	int ret;
+	struct cal_log next, check;
 
-	k_mutex_lock(&lock, K_FOREVER);
-	cfg.cal_d0_cm = d0_cm;
-	cfg.cal_theta0_cdeg = theta0_cdeg;
-	cfg.cal_set_epoch = epoch;
-	k_mutex_unlock(&lock);
-	/*
-	 * settings_save_subtree() matches the *handler* name ("sg"), so a deeper
-	 * subtree silently saves nothing. Save the three keys explicitly.
-	 */
-	ret = settings_save_one("sg/cal/d0_cm", &cfg.cal_d0_cm, sizeof(cfg.cal_d0_cm));
-	if (ret == 0) {
-		ret = settings_save_one("sg/cal/theta0_cdeg", &cfg.cal_theta0_cdeg,
-					sizeof(cfg.cal_theta0_cdeg));
+	k_mutex_lock(&cal_writer, K_FOREVER);
+	next = history;
+	next.version = 1;
+	next.generation++;
+	next.count = MIN(next.count + 1, CAL_HISTORY_COUNT);
+	memmove(next.entries + 1, next.entries, (next.count - 1) * sizeof(struct cal_entry));
+	next.entries[0] = (struct cal_entry){d0_cm, theta0_cdeg, epoch, storage_next_seq()};
+	next.crc = cal_crc(&next);
+
+	const char *key = cal_keys[next.generation & 1];
+	int ret = settings_save_one(key, &next, sizeof(next));
+
+	if (!ret && (settings_load_one(key, &check, sizeof(check)) != sizeof(check) ||
+		     memcmp(&check, &next, sizeof(next)))) {
+		/* Do not leave an unverified generation selected on reboot. */
+		if (settings_delete(key)) {
+			LOG_ERR("cannot discard unverified calibration, recheck after restart");
+		}
+		ret = -EIO;
 	}
-	if (ret == 0) {
-		ret = settings_save_one("sg/cal/set_epoch", &cfg.cal_set_epoch,
-					sizeof(cfg.cal_set_epoch));
+	if (!ret) {
+		k_mutex_lock(&lock, K_FOREVER);
+		history = check;
+		apply_history();
+		k_mutex_unlock(&lock);
 	}
+	k_mutex_unlock(&cal_writer);
 	return ret;
 }
 

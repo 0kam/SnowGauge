@@ -22,12 +22,12 @@ SnowGauge PCB v1.2 (or the equivalent breadboard, `docs/breadboard_guide.html`).
 | Power | `src/power.c` | Green LED pulse; checks that the QSPI flash runs under runtime PM (deep power-down between accesses) |
 | USB PM | `src/usb_pm.c` | USB device enabled only while VBUS is present (board default keeps HFXO+USBD on: 1.8 mA) |
 | Record | `src/record.c` | 40-byte record v1 encode/decode with CRC-16 (`docs/record_format.md`); flag bit 6 marks records from the TSD20 build |
-| Storage | `src/storage.c` | LittleFS on the QSPI (`/lfs1/rec_YYYYMM.bin`) + raw append-only mirror in internal flash; restores clock/seq at boot |
+| Storage | `src/storage.c` | Internal mirror first, then a checked QSPI append (up to 96 slots per segment). Both stores seed the sequence counter and clock. |
 | Clock | `src/timekeeping.c` | Emulated RTC behind the `rtc` alias; UNSET / ESTIMATED / SYNCED state. Checkpoint in NVS (`sgt/epoch`) every `CONFIG_SNOWGAUGE_TIME_SAVE_MIN` (60) and 2 s after every external sync; at boot the later of the newest record and the checkpoint seeds the estimate |
-| Config | `src/config.c` | Zephyr settings (`sg/sched/*`, `sg/cal/*`) exposed over the SMP settings group; scheduler (local time window + interval, tz offset) and the calibration reference d0/θ0 |
+| Config | `src/config.c` | Schedule and time zone in `sg/sched/*`. Calibration history alternates between `sgz/a` and `sgz/b`. Legacy `sg/cal/*` is read-only over SMP. |
 | BLE adv | `src/ble_adv.c` | Connectable advertising 1–2 s, name `SG-TFM-XXXX` (TSD20 build: `SG-TSD-XXXX`), Manufacturer Data with Vbat / record count / last distance / flags (layout in `ble_adv.h`); restarts advertising after a disconnect |
-| SMP | `src/smp_mgmt.c` | mcumgr hooks: os datetime get/set → app clock, fs access hook (a read of `rec_*.bin` unlocks the BLE ERASE), over BLE and over the USB shell |
-| Calibration GATT | `src/cal_gatt.c` | Custom service (UUIDs in `cal_gatt.h`): live notify (dist/strength/tilt/vbat/quality, 5 min timeout, stops on disconnect), control write (live on/off, ZERO, reference from probed depth, ERASE + token), status read (d0/θ0/set epoch/live/busy/seq) on its own work queue |
+| SMP | `src/smp_mgmt.c` | Clock, read-only record files, site.json upload and schedule settings. Read group 64 over BLE or USB for mirror, diagnostics and record manifest. |
+| Calibration GATT | `src/cal_gatt.c` | Custom service (UUIDs in `cal_gatt.h`): live notify (dist/strength/tilt/vbat/quality, 5 min timeout, stops on disconnect), control write (live on/off, ZERO, reference from probed depth, checked preview), status read (d0/θ0/set epoch/live/busy/seq) on its own work queue |
 | Diag | `src/diag.c` | Reset cause (hwinfo, cleared after reading), consecutive-reset counter in NVS (`sgd/boots`; GPREGRET2 is wiped by a watchdog reset, measured 2026-09-07), fatal reason in GPREGRET2 (soft reset only), hold-off, measurement halt past `CONFIG_SNOWGAUGE_BOOT_MAX_RESETS` resets, one line per boot in `/lfs1/boot.log`; `k_sys_fatal_error_handler` reboots on exceptions/panics instead of halting |
 | Watchdog | `src/wdt_mon.c` | nRF52 WDT (`CONFIG_SNOWGAUGE_WDT_TIMEOUT_S` = 120 s, runs in sleep) fed by a supervisor on the system work queue only while the scheduler loop (2 h), a running measurement (60 s) and BLE advertising are all alive |
 | Shell | `src/shell_cmds.c` | Bench commands over USB CDC ACM (table below) |
@@ -36,17 +36,14 @@ Phone / PC UI: the Web Bluetooth page at **https://0kam.github.io/SnowGauge/app/
 
 ## Prebuilt binaries
 
-Firmware builds are published as GitHub Releases, tag `fw-YYYY-MM-DD`. Current:
-**https://github.com/0kam/SnowGauge/releases/tag/fw-2026-09-07**
+[fw-2026-12-24](https://github.com/0kam/SnowGauge/releases/tag/fw-2026-12-24) contains normal builds for both sensors. Update the [field app](https://0kam.github.io/SnowGauge/app/) to **2026-12-24a** or later before upgrading any board. Older clients cannot enumerate segmented files. Save and inspect an archive from the existing firmware first.
 
-| Asset | Use |
-|---|---|
-| `snowgauge_fw_2026-09-07b.uf2` | UF2 drag-and-drop onto the `XIAO-SENSE` drive (Windows / Linux / older macOS) |
-| `snowgauge_fw_2026-09-07b_dfu.zip` | Serial DFU package for `adafruit-nrfutil` (required on macOS 26); already built with `--sd-req 0xFFFE` |
-| `snowgauge_fw_2026-09-07b.hex` | Application hex (linked at 0x27000) for building your own package |
-| `snowgauge_fw_2026-09-07b_tsd20.uf2` / `_tsd20_dfu.zip` / `_tsd20.hex` | The same three files for the **TSD20 variant** (U2 = NJU7223F33; BLE name `SG-TSD-XXXX`) |
+| Sensor | UF2 (drag and drop) | Serial DFU (macOS 26) | Application HEX (0x27000) |
+|---|---|---|---|
+| TFmini Plus (`SG-TFM`) | `snowgauge_fw_2026-12-24.uf2` | `snowgauge_fw_2026-12-24_dfu.zip` | `snowgauge_fw_2026-12-24.hex` |
+| TSD20 (`SG-TSD`) | `snowgauge_fw_2026-12-24_tsd20.uf2` | `snowgauge_fw_2026-12-24_tsd20_dfu.zip` | `snowgauge_fw_2026-12-24_tsd20.hex` |
 
-Step-by-step flashing instructions for non-developers: [`docs/03_firmware.md`](../docs/03_firmware.md). The app requires this release or newer (settings group + calibration service).
+DFU packages use `--sd-req 0xFFFE`. Both builds have `CONFIG_SNOWGAUGE_MAINTENANCE` disabled. See [flashing instructions](../docs/03_firmware.md) and [read-only recovery](../docs/06_usb_recovery.md). `SHA256SUMS` covers all six firmware assets and the standalone `SnowGauge-USB.html`.
 
 ## Build
 
@@ -65,6 +62,8 @@ cd /opt/nordic/ncs/v3.4.0 && nrfutil sdk-manager toolchain launch --ncs-version 
 Add `-p` after `west build` for a pristine rebuild; `-- -DEXTRA_CONF_FILE=overlay-auto60.conf` builds the bench variant that measures every 60 s. Output: `firmware/build/firmware/zephyr/zephyr.uf2` and `zephyr.hex` (sysbuild layout).
 
 Host regression check: run `python3 firmware/tests/test_regressions.py` from the repository root (Python 3 and `cc` required). It runs the firmware functions with stubbed hardware/settings to check reset backoff, BLE wakeups, measurement success and settings errors; it does not validate hardware timing or brown-outs.
+
+The [storage fault tests](../docs/measurements/2026-12-24_qspi_storage.md) use the SDK's LittleFS sources on a RAM-backed flash model. Run `python3 firmware/tests/test_storage.py /opt/nordic/ncs/v3.4.0/modules/fs/littlefs` or add `--compare feaf308` to compare the December 10 firmware.
 
 **Sensor variants** (Kconfig choice `SNOWGAUGE_SENSOR`, same board overlay, same pins):
 
@@ -100,6 +99,8 @@ Release assets are produced from the same build: `zephyr.uf2` and `zephyr.hex` r
 
 ## Shell (USB CDC ACM, prompt `sg:~$ `, 115200)
 
+At startup, LittleFS gets two mount attempts with formatting disabled. Provisioning requires two corruption results, no valid mirror records and an erased flash area (the exact 20-byte factory PASS marker is also accepted). Other failures leave existing media alone and recording continues on the mirror if it has space. Check `rec count` for mount state, used mirror slots and retry counters. If a unit shows missing records, save `rec hex 0`, the monthly and segmented files, `cfg show` and `diag log` before changing firmware or erasing anything. Record erase is excluded from standard builds. An earlier application may occupy part of the mirror region on a reused board.
+
 Open the USB serial port (`/dev/cu.usbmodem*`, `COMx`, `/dev/ttyACM0`) with e.g. `screen`, Tera Term or `tools/sgshell.py`, press Enter for the prompt.
 
 | Command | Purpose |
@@ -117,11 +118,11 @@ Open the USB serial port (`/dev/cu.usbmodem*`, `COMx`, `/dev/ttyACM0`) with e.g.
 | `measure` | one full cycle, stored as a record (flag MANUAL), printed as CSV |
 | `auto [s]` | bench auto-measurement period (0 = off); overrides the schedule |
 | `rec count` / `rec ls` / `rec dump [n]` / `rec hex [n]` | record count + storage state / files on `/lfs1` / newest n records as CSV (0 = all) / raw hex for `tools/decode_records.py --hex` |
-| `rec erase ERASE` | delete all record files + erase the mirror |
+| `rec erase ERASE <next-seq>` | Only a dedicated `CONFIG_SNOWGAUGE_MAINTENANCE=y` build accepts this USB shell command. Verify the saved archive and inspect hardware first. Requires both stores ready and the exact next sequence under the write lock. Deletes records and clears the reference. Keeps boot logs. |
 | `time [set <epoch>]` | show / set the clock (UTC seconds, `date +%s`); shows synced / estimated / unset |
 | `cfg show` | schedule, tz, calibration reference, next scheduled measurement |
 | `cfg sched <HH:MM> <HH:MM> <interval_min> [tz_min]` | set the schedule (start == end: all day; start > end: spans midnight; interval 0: off) |
-| `cal zero [depth_cm]` | take the reference (ZERO on bare ground, or from a probed snow depth: `d0 = d + depth/cos(tilt)`) |
+| `cal zero [depth_cm]` | take two measurements (ZERO on bare ground, or from a probed snow depth: `d0 = d + depth/cos(tilt)`) |
 | `cal clear` | clear the reference |
 | `cal live [off]` | live-mode state; `off` stops it (start only from the BLE page) |
 | `ble [adv <min_ms> [max_ms]]` | advertising status / interval (`ble adv 0` stops) |
@@ -144,5 +145,11 @@ Boot behaviour worth knowing on the bench: the first *scheduled* measurement is 
 
 - **No MCUboot / BLE DFU in v1 (decided 2026-09-02, spec v0.11)**: the XIAO ships with the Adafruit UF2 bootloader at 0x0 and installing MCUboot would overwrite it, which needs an SWD probe. The firmware is flashed over USB as UF2 / serial DFU; field updates mean opening the enclosure and plugging in USB (battery disconnected).
 - Build reproducibility: the SDK version is pinned here (v3.4.0) and the build uses the SDK's own workspace. There is **no `west.yml` manifest in this repo**; add one for a self-contained workspace when the build moves to CI.
-- No pairing: anyone nearby can erase (token-protected, and only after a download since boot) or change settings. PIN later if needed.
+- BLE has no pairing requirement. Nearby clients can change settings. Record erasure is unavailable in normal builds.
 - WDT on since 2026-09-07 (120 s). The nRF52 WDT keeps running across a soft reset into the Adafruit bootloader; the bootloader (0.6.1 and later, `lib/sdk11/.../bootloader.c` `wait_for_events()`) feeds a running WDT in its DFU wait loop, so `dfu` + serial DFU keep working. Verify the bootloader version on a new board (it is the USB `bcdDevice` while in bootloader mode: `system_profiler SPUSBDataType`).
+
+## Field reliability changes (2026-12-24)
+
+Deploy the matching [collection app](../docs/app/README.md) first. Preserve the original files before upgrades. Older apps cannot enumerate the new segments. Group 64 is read-only. Command 0 reads slots, command 1 returns storage, time and boot diagnostics with calibration history, command 2 takes `off` (file index) and returns `off`, `name` and `len`. Empty name marks the end. Older settings clients can read the current ZERO via the legacy three keys. The current reference and last seven changes are stored as alternating versioned NVS values with CRC32. Downgrading loses access to that history.
+
+[Storage protocol](../docs/record_format.md) · [USB recovery](../docs/06_usb_recovery.md) · [Tests and limitations](../docs/measurements/2026-12-24_field_reliability.md).

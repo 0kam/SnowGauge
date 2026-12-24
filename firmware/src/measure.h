@@ -21,7 +21,7 @@ struct measurement {
 /*
  * Tilt (IMU) -> rail on -> battery -> N LiDAR frames -> battery -> rail off.
  * Takes sensor_lock. Skips the LiDAR capture (lidar_ret = -ENOTSUP) when
- * the battery is below CONFIG_SNOWGAUGE_VBAT_MIN_MV right after the rail
+ * the battery reading fails or is below CONFIG_SNOWGAUGE_VBAT_MIN_MV right after the rail
  * came up (brown-out loop protection).
  */
 int measure_once(struct measurement *m);

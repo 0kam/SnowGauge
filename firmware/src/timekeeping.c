@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "timekeeping.h"
+#include "app.h"
 
 LOG_MODULE_REGISTER(timekeeping, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -131,6 +132,9 @@ int time_set(uint32_t epoch, bool synced)
 	base_uptime_ms = k_uptime_get();
 	base_epoch = epoch;
 	state = synced ? TIME_SYNCED : TIME_ESTIMATED;
+	if (synced) {
+		app_wake_scheduler();
+	}
 
 	if (CONFIG_SNOWGAUGE_TIME_SAVE_MIN > 0) {
 		/* Checkpoint right away after an external sync, else on the period. */

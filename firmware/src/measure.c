@@ -36,15 +36,14 @@ int measure_once(struct measurement *m)
 		return ret;
 	}
 
-	(void)battery_read_mv(&m->vbat_mv_start);
-
-	if (m->vbat_mv_start != 0 && m->vbat_mv_start < CONFIG_SNOWGAUGE_VBAT_MIN_MV) {
+	ret = battery_read_mv(&m->vbat_mv_start);
+	if (ret || !m->vbat_mv_start || m->vbat_mv_start < CONFIG_SNOWGAUGE_VBAT_MIN_MV) {
 		/*
 		 * Battery too low for the sensor rail: do not run the
 		 * capture (brown-out -> reset -> measure -> brown-out loop).
 		 * The record still carries Vbat so the decline is visible.
 		 */
-		LOG_WRN("vbat %u mV below %u mV - LiDAR capture skipped", m->vbat_mv_start,
+		LOG_WRN("vbat %u mV unknown or below %u mV - LiDAR capture skipped", m->vbat_mv_start,
 			CONFIG_SNOWGAUGE_VBAT_MIN_MV);
 		m->lidar_ret = -ENOTSUP;
 	} else {
@@ -60,10 +59,19 @@ int measure_once(struct measurement *m)
 			LOG_WRN("no frames (%d) - power-cycling the sensor and retrying once",
 				m->lidar_ret);
 			(void)lidar_stop();
-			(void)sensor_rail_off();
+			ret = sensor_rail_off();
+			if (ret) {
+				k_mutex_unlock(&sensor_lock);
+				return ret;
+			}
 			k_sleep(K_MSEC(CONFIG_SNOWGAUGE_LIDAR_RETRY_OFF_MS));
 			ret = sensor_rail_on();
-			if (ret == 0) {
+			uint16_t retry_mv = 0;
+
+			if (!ret && (battery_read_mv(&retry_mv) || !retry_mv ||
+				     retry_mv < CONFIG_SNOWGAUGE_VBAT_MIN_MV)) {
+				m->lidar_ret = -ENOTSUP;
+			} else if (ret == 0) {
 				m->retried = true;
 				m->lidar_ret = lidar_capture(CONFIG_SNOWGAUGE_LIDAR_SAMPLES,
 							     K_MSEC(CONFIG_SNOWGAUGE_LIDAR_CAPTURE_TIMEOUT_MS),

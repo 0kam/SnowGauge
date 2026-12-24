@@ -82,6 +82,7 @@ static int settings_save_subtree(const char *name) {
 static void app_wake_scheduler(void) { wakes++; }
 struct k_work { int unused; };
 static bool first_record_after_boot = true;
+static K_MUTEX_DEFINE(cycle_lock);
 static struct measurement sample;
 static int measure_error, store_error;
 int measure_once(struct measurement *m) { *m = sample; return measure_error; }
@@ -90,7 +91,6 @@ void record_from_measurement(struct record *r, const struct measurement *m) {
 }
 static int time_now(uint32_t *epoch) { *epoch = 0; return -ENODATA; }
 static int time_get_state(void) { return TIME_SYNCED; }
-static uint32_t storage_next_seq(void) { return 1; }
 static int storage_append(const struct record *r) { (void)r; return store_error; }
 static int ble_adv_update(bool failed) { (void)failed; return 0; }
 '''
@@ -173,14 +173,14 @@ int main(void) {
     /* Every failed export key propagates its errno through config_set(). */
     struct app_config valid = cfg;
     change_cb = app_wake_scheduler;
-    for (int key = 0; key < (int)ARRAY_SIZE(keys); key++) {
+    for (int key = 0; key < 4; key++) {
         key_writes = 0;
         fail_key = key;
         assert(config_set(&valid) == -ENOSPC && key_writes == key + 1);
     }
     fail_key = -1;
     key_writes = 0;
-    assert(config_set(&valid) == 0 && key_writes == ARRAY_SIZE(keys));
+    assert(config_set(&valid) == 0 && key_writes == 4);
     /* Rejected shell config keeps RAM, NVS and the scheduler untouched. */
     for (int field = 0; field < 5; field++) {
         struct app_config invalid = valid;

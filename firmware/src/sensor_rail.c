@@ -18,6 +18,8 @@ static const struct device *const sensor_uart =
 	DEVICE_DT_GET(DT_ALIAS(lidar_uart));
 
 static bool rail_on;
+static bool stop_pending;
+static atomic_t failures;
 
 /*
  * Suspending the nRF UARTE applies its "sleep" pinctrl state, which
@@ -78,45 +80,61 @@ int sensor_rail_on(void)
 {
 	int ret;
 
+	if (stop_pending && sensor_rail_off()) {
+		return -EIO;
+	}
 	if (rail_on) {
 		return 0;
 	}
 
-	ret = gpio_pin_set_dt(&sensor_en, 1);
-	if (ret) {
-		return ret;
-	}
+	/* A failed GPIO write leaves the actual state unknown: force shutdown. */
 	rail_on = true;
-	LOG_DBG("rail ON, settling %d ms", CONFIG_SNOWGAUGE_RAIL_SETTLE_MS);
-	k_sleep(K_MSEC(CONFIG_SNOWGAUGE_RAIL_SETTLE_MS));
-
-	ret = uart_wake();
-	if (ret) {
-		return ret;
+	ret = gpio_pin_set_dt(&sensor_en, 1);
+	if (!ret) {
+		k_sleep(K_MSEC(CONFIG_SNOWGAUGE_RAIL_SETTLE_MS));
+		ret = uart_wake();
 	}
-	/* Sensor-specific "start streaming" (TSD20); no-op for the TFmini. */
-	ret = lidar_start();
+	if (!ret) {
+		ret = lidar_start();
+	}
 	if (ret) {
-		LOG_WRN("lidar_start failed (%d)", ret);
+		atomic_inc(&failures);
+		LOG_ERR("sensor startup failed (%d)", ret);
+		(void)sensor_rail_off();
 	}
 	return ret;
 }
 
 int sensor_rail_off(void)
 {
-	int ret;
-
-	if (!rail_on) {
+	if (!rail_on && !stop_pending) {
 		return 0;
 	}
 
-	/* Order matters: UART pins Hi-Z first, then cut the rail. */
-	ret = uart_park();
-	(void)gpio_pin_set_dt(&sensor_en, 0);
-	rail_on = false;
-	LOG_DBG("rail OFF");
+	int park = uart_park();
+	int ret = -EIO;
 
-	return ret;
+	if (park) {
+		atomic_inc(&failures);
+	}
+
+	for (int i = 0; i < 3; i++) {
+		ret = gpio_pin_set_dt(&sensor_en, 0);
+		if (!ret) {
+			rail_on = false;
+			break;
+		}
+		atomic_inc(&failures);
+		LOG_ERR("SENSOR_EN off failed (%d)", ret);
+		k_sleep(K_MSEC(5));
+	}
+	stop_pending = ret || park;
+	return ret ? ret : park;
+}
+
+unsigned int sensor_rail_failures(void)
+{
+	return atomic_get(&failures);
 }
 
 bool sensor_rail_is_on(void)

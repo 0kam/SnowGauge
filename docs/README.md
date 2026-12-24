@@ -10,12 +10,13 @@
 | 3 | [03_firmware.md](03_firmware.md) | 書き込む人 | Release からのダウンロードと USB 書き込み |
 | 4 | [04_app.md](04_app.md) | 現地作業する人 | アプリのインストールと設置・巡回手順 |
 | 5 | [05_data.md](05_data.md) | 解析する人 | CSV の読み方、品質フラグ、再計算 |
+| 6 | [06_usb_recovery.md](06_usb_recovery.md) | 回収する人 | BLE 不調時の USB 回収と保守引き継ぎ |
 
 ## 技術文書（開発者向け）
 
 | 文書 | 内容 |
 |---|---|
-| [../SnowGauge_設計仕様書_v0.16.md](../SnowGauge_設計仕様書_v0.16.md) | 要件・設計判断・電力収支・改版履歴。全文改版制（変更のたびに版を上げてファイル名も変える） |
+| [../SnowGauge_設計仕様書_v0.17.md](../SnowGauge_設計仕様書_v0.17.md) | 要件・設計判断・電力収支・改版履歴。全文改版制（変更のたびに版を上げてファイル名も変える） |
 | [../pcb/README.md](../pcb/README.md) | **ピンマップと電気トポロジの正**。基板は `pcb/generate_board.py` から生成（手編集禁止） |
 | [../firmware/README.md](../firmware/README.md) | ビルド、書き込み、ベンチ用シェルコマンド |
 | [record_format.md](record_format.md) | 40 バイトレコード、フラッシュ配置、CSV 列定義 |
@@ -23,6 +24,7 @@
 | [app/README.md](app/README.md) | Web Bluetooth ページの構成と他ロガーへの流用 |
 | [tsd20_protocol.md](tsd20_protocol.md) | TSD20（廉価版センサ）の UART 仕様とファームウェア変種の実装メモ |
 | [measurements/](measurements/) | 実測記録（`YYYY-MM-DD_topic.md`） |
+| [2026-12-24 運用対策の検証](measurements/2026-12-24_field_reliability.md) | 記録保全・回収・校正の試験結果と制約 |
 | [archive/](archive/) | 旧版（v1.2 以前の回路。使わないこと） |
 | [../CLAUDE.md](../CLAUDE.md) | AI エージェント向けの作業引き継ぎ（現状・決定事項・次の一手） |
 
@@ -32,12 +34,12 @@
 |---|---|---|
 | **ピン割り当て・回路トポロジ** | `pcb/generate_board.py` → 再生成・DRC・ガーバー、`pcb/README.md`、`firmware/boards/*.overlay`、`docs/gen_breadboard.py`（PARTS）→ `breadboard_guide.html` と `--tsd20` で `breadboard_guide_tsd20.html` を再生成、`docs/assets/figures/gen_component_orientation.py`（部品の向きの図）を再実行 | 02_assembly.md、01_parts.md、仕様書 §4、CLAUDE.md の Key GPIO |
 | **部品・数量・購入先** | `docs/01_parts.md` と `01_parts.csv` | 仕様書 §6（要約のみ）、`pcb/README.md` の追加部品欄 |
-| **レコード形式**（フィールド追加・版上げ） | `firmware/src/record.h/.c`、`docs/record_format.md`、`docs/app/app.js` の `RECORD_SCHEMA`、`tools/decode_records.py` | 05_data.md、仕様書 §4.4 |
-| **CSV の列** | `docs/app/app.js` の `CSV_COLUMNS`/`exportCSV`、`docs/record_format.md` | 05_data.md |
+| **レコード形式**（フィールド追加・版上げ） | `firmware/src/record.h/.c`、`docs/record_format.md`、`docs/app/records.js` の `RECORD_SCHEMA`、`tools/decode_records.py` | 05_data.md、仕様書 §4.4 |
+| **CSV の列** | `docs/app/records.js` の `CSV_COLUMNS`/`csvText`、`docs/record_format.md` | 05_data.md |
 | **設定キー**（スケジュール・基準など） | `firmware/src/config.h/.c`、`docs/app/app.js` の `SETTINGS_SCHEMA` | 04_app.md、仕様書 §4.6 |
 | **BLE**（アドバタイズ内容・GATT・SMP） | `firmware/src/ble_adv.h`、`cal_gatt.h`、`docs/app/app.js`/`smp.js` | 仕様書 §12、04_app.md |
-| **アプリ UI** | `docs/app/index.html`、`app.js`（`APP_VERSION` を上げる）、`sw.js`（`CACHE` 名を上げる） | 04_app.md（ボタン名を一致させる） |
-| **ファームウェアのリリース** | GitHub Release（タグ `fw-YYYY-MM-DD`、.uf2 / _dfu.zip / .hex）、`docs/03_firmware.md` のリンク | `firmware/README.md`、CLAUDE.md |
+| **アプリ UI** | `docs/app/app.js` の `APP_VERSION`、`index.html` と `usb.html` のスクリプトの版、`sw.js` の `VERSION` と `CACHE` | 04_app.md、06_usb_recovery.md、画面画像、旧版からの更新と圏外起動 |
+| **ファームウェアのリリース** | 先に対応アプリを公開。GitHub Release（`fw-YYYY-MM-DD`、両センサーの .uf2 / _dfu.zip / .hex、`tools/build_usb.py` で作る SnowGauge-USB.html、SHA256SUMS） | README.md、03_firmware.md、06_usb_recovery.md、`firmware/README.md`、CLAUDE.md、仕様書 |
 | **電流・電池寿命の実測** | `docs/measurements/YYYY-MM-DD_*.md` | 仕様書 §7.1、README の主な仕様 |
 | **基板の取付姿勢・傾斜の定義** | `firmware/src/tilt_lsm6dsl.c`、`Kconfig` の `SNOWGAUGE_SENSOR_AXIS`、`docs/coordinate_system.md` と `docs/assets/figures/gen_coordinate_system.py`（図を再生成） | record_format.md、05_data.md、02_assembly.md、仕様書 §4.5 |
 | **設計判断の変更** | 仕様書（版を上げ、§14 改版履歴に 1 行） | CLAUDE.md の決定事項 |

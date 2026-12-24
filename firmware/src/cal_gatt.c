@@ -34,23 +34,23 @@ static const struct bt_uuid_128 uuid_status = BT_UUID_INIT_128(CAL_UUID(4));
 #define CMD_LIVE_ON  0x01
 #define CMD_ZERO     0x10
 #define CMD_REF_DEPTH 0x11
-#define CMD_ERASE    0x20
+#define CMD_CHECKED_REF 0x12
 
-static bool live_on;
+static atomic_t live_on;
 static bool live_notify_enabled;
 static int8_t last_result;
 static bool cmd_busy;
 static uint8_t cmd_seq;
-static uint32_t live_gen;          /* bumped by cal_live_stop() */
-static bool records_downloaded;    /* fs mgmt read of rec_*.bin since boot */
+static atomic_t live_gen;          /* bumped by cal_live_stop() */
+static uint16_t expected_cm;
 static int64_t live_started_ms;
 static uint8_t live_buf[12];
 
 /*
- * Own work queue: ZERO (seconds) and ERASE (flash erase, seconds) must not
+ * Own work queue: ZERO (two full measurements) must not
  * block the system work queue, which the BLE host and SMP transport use.
  */
-K_THREAD_STACK_DEFINE(cal_wq_stack, 2048);
+K_THREAD_STACK_DEFINE(cal_wq_stack, 4096);
 static struct k_work_q cal_wq;
 
 static void live_work_fn(struct k_work *work);
@@ -70,7 +70,7 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	sys_put_le16(c.cal_d0_cm, &st[0]);
 	sys_put_le16((uint16_t)c.cal_theta0_cdeg, &st[2]);
 	sys_put_le32(c.cal_set_epoch, &st[4]);
-	st[8] = live_on ? 1 : 0;
+	st[8] = atomic_get(&live_on) ? 1 : 0;
 	st[9] = (uint8_t)last_result;
 	st[10] = cmd_busy ? 1 : 0;
 	st[11] = cmd_seq;
@@ -88,6 +88,10 @@ static ssize_t write_ctrl(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	if (cmd_busy) {
 		return BT_GATT_ERR(BT_ATT_ERR_PROCEDURE_IN_PROGRESS);
 	}
+	if ((d[0] == CMD_LIVE_OFF || d[0] == CMD_LIVE_ON || d[0] == CMD_ZERO) && len != 1) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	expected_cm = 0;
 	switch (d[0]) {
 	case CMD_LIVE_OFF:
 	case CMD_LIVE_ON:
@@ -102,17 +106,13 @@ static ssize_t write_ctrl(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 		pending_cmd = d[0];
 		pending_depth_cm = sys_get_le16(&d[1]);
 		break;
-	case CMD_ERASE:
-		if (len != 6 || memcmp(&d[1], "ERASE", 5) != 0) {
-			last_result = -EACCES;
-			return BT_GATT_ERR(BT_ATT_ERR_AUTHORIZATION);
-		}
-		if (!records_downloaded && storage_record_count() > 0) {
-			LOG_WRN("ERASE refused: records not downloaded since boot");
-			last_result = -EACCES;
-			return BT_GATT_ERR(BT_ATT_ERR_AUTHORIZATION);
+	case CMD_CHECKED_REF:
+		if (len != 5 || !sys_get_le16(&d[3])) {
+			return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 		}
 		pending_cmd = d[0];
+		pending_depth_cm = sys_get_le16(&d[1]);
+		expected_cm = sys_get_le16(&d[3]);
 		break;
 	default:
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
@@ -146,12 +146,12 @@ BT_GATT_SERVICE_DEFINE(cal_svc,
 static void live_work_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	struct lidar_stats s;
+	struct lidar_stats s = {0};
 	struct tilt_reading t;
 	uint16_t vbat = 0;
 	int n;
 
-	if (!live_on) {
+	if (!atomic_get(&live_on)) {
 		return;
 	}
 	if (k_uptime_get() - live_started_ms > CAL_LIVE_TIMEOUT_S * 1000LL) {
@@ -164,18 +164,19 @@ static void live_work_fn(struct k_work *work)
 		k_work_schedule_for_queue(&cal_wq, &live_work, K_MSEC(200));
 		return;
 	}
-	if (!sensor_rail_is_on()) {
-		(void)sensor_rail_on(); /* a measurement cut the rail meanwhile */
-		k_sleep(K_MSEC(CONFIG_SNOWGAUGE_RAIL_SETTLE_MS));
+	if (!atomic_get(&live_on) || sensor_rail_on() || battery_read_mv(&vbat) || !vbat ||
+	    vbat < CONFIG_SNOWGAUGE_VBAT_MIN_MV) {
+		k_mutex_unlock(&sensor_lock);
+		cal_live_stop();
+		return;
 	}
 	n = lidar_capture(10, K_MSEC(400), &s);
-	(void)tilt_read(&t, 4);
-	(void)battery_read_mv(&vbat);
+	int tilt_ret = tilt_read(&t, 4);
 	k_mutex_unlock(&sensor_lock);
 
 	sys_put_le16((n > 0 && s.n_valid > 0) ? s.dist_median_cm : 0xFFFF, &live_buf[0]);
 	sys_put_le16(n > 0 ? s.strength_median : 0, &live_buf[2]);
-	sys_put_le16((uint16_t)(int16_t)(t.tilt_deg * 100.0f), &live_buf[4]);
+	sys_put_le16(tilt_ret ? 0x8000 : (uint16_t)(int16_t)(t.tilt_deg * 100.0f), &live_buf[4]);
 	sys_put_le16(vbat, &live_buf[6]);
 	live_buf[8] = (uint8_t)MIN(s.n_valid, 255);
 	live_buf[9] = (uint8_t)MIN(s.n_frames, 255);
@@ -191,14 +192,30 @@ static int live_start(void)
 {
 	int ret;
 
-	if (live_on) {
+	if (atomic_get(&live_on)) {
 		return 0;
 	}
+	k_mutex_lock(&sensor_lock, K_FOREVER);
 	ret = sensor_rail_on();
+	uint16_t mv = 0;
+
+	if (!ret && (battery_read_mv(&mv) || !mv || mv < CONFIG_SNOWGAUGE_VBAT_MIN_MV ||
+		     !ble_adv_is_connected())) {
+		(void)sensor_rail_off();
+		ret = -EIO;
+	}
+	if (!ret) {
+		atomic_set(&live_on, 1);
+		if (!ble_adv_is_connected()) {
+			atomic_clear(&live_on);
+			(void)sensor_rail_off();
+			ret = -ENOTCONN;
+		}
+	}
+	k_mutex_unlock(&sensor_lock);
 	if (ret) {
 		return ret;
 	}
-	live_on = true;
 	live_started_ms = k_uptime_get();
 	k_work_schedule_for_queue(&cal_wq, &live_work, K_MSEC(200));
 	LOG_INF("live mode on");
@@ -207,11 +224,11 @@ static int live_start(void)
 
 void cal_live_stop(void)
 {
-	if (!live_on) {
+	atomic_inc(&live_gen);
+	if (!atomic_get(&live_on)) {
 		return;
 	}
-	live_on = false;
-	live_gen++;
+	atomic_clear(&live_on);
 	k_work_cancel_delayable(&live_work);
 	k_mutex_lock(&sensor_lock, K_FOREVER); /* not while a capture is running */
 	(void)sensor_rail_off();
@@ -221,33 +238,68 @@ void cal_live_stop(void)
 
 bool cal_live_is_on(void)
 {
-	return live_on;
+	return atomic_get(&live_on);
 }
 
-int cal_zero(uint16_t depth_cm, uint16_t *d0_cm, int16_t *theta0_cdeg)
+static bool reference_ok(const struct record *r)
+{
+	return (r->flags & RECORD_FLAG_LIDAR_OK) && (r->flags & RECORD_FLAG_TILT_OK) &&
+	       r->n_valid >= 5 && 2U * r->n_valid >= r->n_frames &&
+	       r->dist_var_cm2 <= 4 && abs(r->tilt_cdeg) < 6000;
+}
+
+static int take_reference(uint16_t depth_cm, uint16_t preview, uint16_t *d0_cm,
+			  int16_t *theta0_cdeg)
 {
 	struct measurement m;
 	struct record r;
-	bool was_live = live_on;
-	uint32_t gen;
+	bool was_live = atomic_get(&live_on);
+	atomic_val_t gen;
 	uint32_t epoch = 0;
 	int ret;
 
 	cal_live_stop();
-	gen = live_gen;
-	ret = app_measure_and_store(true, &m, &r);
-	if (ret) {
-		goto out;
+	gen = atomic_get(&live_gen);
+	struct record first;
+
+	for (int i = 0; i < 2; i++) {
+		ret = app_measure_and_store(true, &m, &r);
+		if (ret) {
+			goto out;
+		}
+		if (!reference_ok(&r)) {
+			ret = -ENODATA;
+			goto out;
+		}
+		if (preview && (abs((int)r.dist_median_cm - preview) > 3 ||
+				!ble_adv_is_connected() || gen != atomic_get(&live_gen))) {
+			ret = -ERANGE;
+			goto out;
+		}
+		if (!i) {
+			first = r;
+		}
 	}
-	if (!(r.flags & RECORD_FLAG_LIDAR_OK) || !(r.flags & RECORD_FLAG_TILT_OK)) {
-		ret = -ENODATA;
+	if (abs((int)first.dist_median_cm - r.dist_median_cm) > 2 ||
+	    abs(first.tilt_cdeg - r.tilt_cdeg) > 100) {
+		ret = -ERANGE;
 		goto out;
 	}
 	(void)time_now(&epoch);
 	/* Reference slant distance to bare ground: d0 = d + depth / cos(tilt). */
 	float cos_t = cosf((float)r.tilt_cdeg / 100.0f * 3.14159265f / 180.0f);
 	float d0f = (float)r.dist_median_cm + (cos_t > 0.5f ? (float)depth_cm / cos_t : (float)depth_cm);
-	uint16_t d0 = (uint16_t)MIN(d0f + 0.5f, 65535.0f);
+	struct app_config c;
+
+	config_get(&c);
+	/* Unattended/legacy commands cannot accept an unusually close reflection
+	 * or replace a very different reference without a checked preview. */
+	if (d0f > 65534 || (!preview && (d0f < 50 ||
+	    (c.cal_d0_cm && fabsf(d0f - c.cal_d0_cm) > 30)))) {
+		ret = -ERANGE;
+		goto out;
+	}
+	uint16_t d0 = (uint16_t)(d0f + 0.5f);
 
 	ret = config_set_cal(d0, r.tilt_cdeg, epoch);
 	if (ret == 0) {
@@ -263,10 +315,15 @@ int cal_zero(uint16_t depth_cm, uint16_t *d0_cm, int16_t *theta0_cdeg)
 out:
 	/* Resume the live view only if it was on, nobody stopped it meanwhile
 	 * (disconnect bumps live_gen) and the phone is still connected. */
-	if (was_live && gen == live_gen && ble_adv_is_connected()) {
+	if (was_live && gen == atomic_get(&live_gen) && ble_adv_is_connected()) {
 		(void)live_start();
 	}
 	return ret;
+}
+
+int cal_zero(uint16_t depth_cm, uint16_t *d0_cm, int16_t *theta0_cdeg)
+{
+	return take_reference(depth_cm, 0, d0_cm, theta0_cdeg);
 }
 
 static void cmd_work_fn(struct k_work *work)
@@ -283,24 +340,14 @@ static void cmd_work_fn(struct k_work *work)
 		break;
 	case CMD_ZERO:
 	case CMD_REF_DEPTH:
-		ret = cal_zero(pending_depth_cm, NULL, NULL);
-		break;
-	case CMD_ERASE:
-		cal_live_stop();
-		ret = storage_erase_all();
-		(void)ble_adv_update(false);
-		LOG_WRN("ERASE over BLE: %d", ret);
+	case CMD_CHECKED_REF:
+		ret = take_reference(pending_depth_cm, expected_cm, NULL, NULL);
 		break;
 	default:
 		ret = -EINVAL;
 	}
 	last_result = (int8_t)CLAMP(ret, -127, 127);
 	cmd_busy = false;
-}
-
-void cal_note_records_downloaded(void)
-{
-	records_downloaded = true;
 }
 
 int cal_gatt_init(void)

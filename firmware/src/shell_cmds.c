@@ -14,7 +14,7 @@
  *   measure                        one full cycle: rail -> batt -> N frames -> batt -> rail off,
  *                                  stored as a record (flag MANUAL)
  *   auto [s]                       automatic measurement period (0 = off)
- *   rec count|ls|dump [n]|hex [n]|erase ERASE   record storage
+ *   rec count|ls|dump [n]|hex [n]   record storage
  *   reboot                         warm reset into the application
  *   time [set <epoch>]             wall clock (UTC epoch seconds)
  *   ble [adv <min_ms> <max_ms>]    advertising status / interval (max 0 = stop)
@@ -492,7 +492,7 @@ static int cmd_rec_count(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh, "records=%u  next seq=%u  fs=%s  mirror=%u/%u slots",
 		    storage_record_count(), storage_next_seq(),
-		    storage_fs_ok() ? "mounted" : "NOT mounted",
+		    storage_fs_mounted() ? "mounted" : "NOT mounted",
 		    storage_mirror_count(), storage_mirror_capacity());
 	if (storage_last_record(&last) == 0) {
 		time_format(last.epoch, ts, sizeof(ts));
@@ -576,18 +576,24 @@ static int cmd_rec_hex(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#ifdef CONFIG_SNOWGAUGE_MAINTENANCE
 static int cmd_rec_erase(const struct shell *sh, size_t argc, char **argv)
 {
 	int ret;
 
-	if (argc < 2 || strcmp(argv[1], "ERASE") != 0) {
-		shell_error(sh, "refusing: type 'rec erase ERASE' to delete all records");
+	char *end = NULL;
+	unsigned long seq = argc == 3 ? strtoul(argv[2], &end, 10) : 0;
+
+	if (argc != 3 || strcmp(argv[1], "ERASE") || !argv[2][0] || *end || !seq) {
+		shell_error(sh, "verify both backups first; rec erase ERASE <next-seq>");
 		return -EINVAL;
 	}
-	ret = storage_erase_all();
+	ret = storage_erase_all(seq);
 	shell_print(sh, ret ? "erase failed (%d)" : "all records erased", ret);
 	return ret;
 }
+
+#endif
 
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_rec,
 	SHELL_CMD(count, NULL, "Record count and storage state", cmd_rec_count),
@@ -596,7 +602,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_rec,
 		      cmd_rec_dump, 1, 1),
 	SHELL_CMD_ARG(hex, NULL, "Newest n records as raw hex (for tools/decode_records.py --hex)",
 		      cmd_rec_hex, 1, 1),
-	SHELL_CMD_ARG(erase, NULL, "Delete all records: erase ERASE", cmd_rec_erase, 1, 1),
+#ifdef CONFIG_SNOWGAUGE_MAINTENANCE
+	SHELL_CMD_ARG(erase, NULL, "Delete all records after backup", cmd_rec_erase, 3, 0),
+#endif
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(rec, &sub_rec, "Record storage", NULL);
 

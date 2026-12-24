@@ -5,8 +5,9 @@ records (CSV + raw), change the observation schedule, aim and ZERO the sensor.
 Talks SMP (mcumgr) over Web Bluetooth plus the small calibration GATT service.
 
 - **Public URL: https://0kam.github.io/SnowGauge/app/** (GitHub Pages from `docs/`).
-- **Required firmware: Release `fw-2026-09-04` or newer** (SMP settings group +
-  calibration service). Older firmware logs "本体 FW が設定グループ未対応".
+- **Full diagnostics and calibration history require `fw-2026-12-24`.**
+  The schedule and calibration services date back to `fw-2026-09-04`.
+  Recovery from earlier versions depends on the available commands.
 - Version string: `APP_VERSION` in `app.js`, shown in the first panel as
   「アプリ版 YYYY-MM-DDx」. Update it together with the script versions in both HTML pages and the version and cache name in `sw.js` on every release.
 - Usage instructions for field staff (Japanese): [`../04_app.md`](../04_app.md).
@@ -31,8 +32,8 @@ separate 「共有して保存」 button. CSV is UTF-8 with a BOM and CRLF; the 
 Excel for Mac reads CSV as Shift_JIS whatever the BOM says. Sheets on Android
 reads Latin-1 whatever the file is - no encoding fixes that one.
 
-Reusing for another logger: keep `cbor.js` / `smp.js`, replace the two schemas
-and the calibration panel in `app.js`.
+Reusing for another logger: keep `cbor.js` / `smp.js`, adapt the record schema in
+`records.js` and the settings schema and calibration panel in `app.js`.
 
 Demo mode: append `?demo=1` to the URL to populate the page with sample data without a device (used for the README screenshots and for training).
 

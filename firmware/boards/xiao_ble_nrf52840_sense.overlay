@@ -11,6 +11,7 @@
 
 #include <zephyr/dt-bindings/adc/adc.h>
 #include <zephyr/dt-bindings/adc/nrf-adc.h>
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 
 / {
 	/*
@@ -78,6 +79,13 @@
  * driver uses runtime PM so the chip sits in deep power-down between
  * accesses (~1 uA) without any help from the application.
  */
+/* nRF52840 QSPI requires high drive while active. Keep the board's sleep state. */
+&qspi_default {
+	group1 {
+		nordic,drive-mode = <NRF_DRIVE_H0H1>;
+	};
+};
+
 &p25q16h {
 	zephyr,pm-device-runtime-auto;
 
@@ -101,6 +109,7 @@
 			compatible = "zephyr,fstab,littlefs";
 			mount-point = "/lfs1";
 			partition = <&lfs1_part>;
+			no-format;
 			read-size = <16>;
 			prog-size = <16>;
 			cache-size = <64>;

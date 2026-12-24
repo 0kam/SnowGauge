@@ -11,7 +11,7 @@ Source of truth: `firmware/src/record.h` (layout), `firmware/src/storage.h`
 | 2 | 1 | version | 1 |
 | 3 | 1 | flags | see below |
 | 4 | 4 | epoch | UTC seconds; 0 = clock was unset |
-| 8 | 4 | seq | record counter since the last ERASE |
+| 8 | 4 | seq | zero-based sequence since provisioning or the last maintenance erase |
 | 12 | 2 | dist_median_cm | median of valid LiDAR samples (TSD20: mm rounded to cm); 65535 = none valid |
 | 14 | 2 | dist_var_cm2 | variance (clamped to 65535); 65535 = none valid |
 | 16 | 2 | strength | TFmini signal-strength median; **0 on the TSD20** (no strength output) |
@@ -49,18 +49,21 @@ Snow depth is *not* stored; it is computed offline from the ZERO reference
 ## Where records live
 
 1. **Primary: LittleFS on the 2 MB QSPI flash**, mounted at `/lfs1` (the path nRF Connect Device Manager hard-codes).
-   One file per month, records appended back to back:
-   `/lfs1/rec_YYYYMM.bin` (UTC month), or `/lfs1/rec_notime.bin` while the
-   clock is unset. These files are what the BLE file download (mcumgr fs,
-   step 4c) fetches. 8 records/day = ~10 kB per month.
+   Record files use `rec_YYYYMM_NNNNNNNN.bin` or `rec_notime_NNNNNNNN.bin`.
+   The suffix is the lowercase hexadecimal sequence number divided by 96
+   (integer division). The month is UTC. A segment holds at most 96 fixed
+   40-byte records. Old `rec_YYYYMM.bin` and `rec_notime.bin` files remain
+   readable and are never appended to by new builds. List both with SMP
+   group 64, command 2, then use the standard file download. The application
+   verifies the whole active segment before accepting each append.
 2. **Mirror: internal flash partition `mirror_partition`** (0x9F000–0xEC000,
    308 kB = 7,884 records ≈ 2.7 years at 8/day). Raw append-only 40-byte
-   slots, written right after the LittleFS append. Used to restore the
+   slots, written and read back before the LittleFS append. Used to restore the
    clock estimate and the sequence counter after a reset, for the shell
    `rec dump`, and as the fallback if the QSPI file system is unusable.
    When it is full, records keep going to LittleFS only.
 3. **Boot log `/lfs1/boot.log`** (text, one line per boot, rotated to
-   `boot.log.1` at 8 kB; deleted by ERASE): `[~]<time> boot=<n> cause=<power/brownout|pin|software|watchdog|lockup|fatal> fatal=<none|cpu-exception|stack-overflow|oops|panic|…> hw=<hwinfo flags> fw=<sensor>[ HALTED]`.
+   `boot.log.1` at 8 kB, retained across maintenance): `[~]<time> boot=<n> cause=<power/brownout|pin|software|watchdog|lockup|fatal> fatal=<none|cpu-exception|stack-overflow|oops|panic|…> hw=<hwinfo flags> fw=<sensor>[ HALTED]`.
    `~` marks an estimated clock, `boot=n` the consecutive-reset count (1 = clean start).
    Download it with the record files when a device has been misbehaving.
 
@@ -114,10 +117,20 @@ d0_cm, theta0_deg, snow_depth_cm
 - `time_utc` = `YYYY-MM-DDTHH:MM:SSZ`; `time_local` = ISO 8601 with the site
   offset (`+09:00`), offset from the device setting `sg/sched/tz_min`.
 - `flags` = `|`-joined names (see the flag table above).
-- `d0_cm`, `theta0_deg` = reference stored on the device, taken either on bare ground (ZERO) or from a probed snow depth at installation (`d0 = d + depth / cos(tilt)`);
+- `d0_cm`, `theta0_deg` = applicable reference from the downloaded history, taken either on bare ground (ZERO) or from a probed snow depth at installation (`d0 = d + depth / cos(tilt)`);
   `snow_depth_cm = (d0 - dist_cm) * cos(tilt_deg)` (spec §4.5), empty when
   no reference or no valid distance. Raw `dist_cm` stays, so the depth can be
   recomputed with another reference later.
 - Site info comes from `/lfs1/site.json` (written by the page: lat, lon,
   alt_m, accuracy_m, source gps/manual, tz_min, tz_name, set_at, name,
   device_id, history[]).
+
+### Reference history
+
+The group 64/1 `cal` byte string contains up to eight little-endian entries,
+newest first. Each consists of d0 (u16 cm), tilt (i16 centidegrees), epoch
+(u32) and first applicable sequence (u32). A zero d0 clears the reference.
+A migrated entry uses 0xffffffff for the sequence, so it can be applied only
+to known times at or after the recorded calibration date. Never backfill
+older rows with a later reference. The ZIP keeps the download-time settings,
+original files, source of each CSV row and reconciliation report.

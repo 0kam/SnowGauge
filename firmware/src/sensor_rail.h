@@ -24,5 +24,6 @@ int sensor_rail_on(void);
 int sensor_rail_off(void);
 
 bool sensor_rail_is_on(void);
+unsigned int sensor_rail_failures(void);
 
 #endif /* SNOWGAUGE_SENSOR_RAIL_H */

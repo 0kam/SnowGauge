@@ -17,6 +17,10 @@ config SNOWGAUGE_SENSOR_TSD20
 
 endchoice
 
+config SNOWGAUGE_MAINTENANCE
+	bool "Enable destructive USB record maintenance commands"
+	default n
+
 config SNOWGAUGE_RAIL_SETTLE_MS
 	int "Sensor rail settle time before touching the UART (ms)"
 	default 300

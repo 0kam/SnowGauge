@@ -38,6 +38,16 @@ void config_get(struct app_config *out);
 /* Replace and persist. Wakes the scheduler. */
 int config_set(const struct app_config *cfg);
 
+/* Most recent first. first_seq is UINT32_MAX for pre-upgrade references. */
+#define CAL_HISTORY_COUNT 8
+struct cal_entry {
+	uint16_t d0;
+	int16_t tilt;
+	uint32_t epoch;
+	uint32_t first_seq;
+};
+int config_cal_history(struct cal_entry out[CAL_HISTORY_COUNT]);
+
 /* Store ZERO calibration and persist. */
 int config_set_cal(uint16_t d0_cm, int16_t theta0_cdeg, uint32_t epoch);
 

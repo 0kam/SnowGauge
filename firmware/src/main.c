@@ -58,6 +58,7 @@ uint32_t app_get_auto_period(void)
 }
 
 static bool first_record_after_boot = true;
+static K_MUTEX_DEFINE(cycle_lock);
 
 int app_measure_and_store(bool manual, struct measurement *m_out, struct record *r_out)
 {
@@ -66,6 +67,7 @@ int app_measure_and_store(bool manual, struct measurement *m_out, struct record 
 	uint32_t epoch = 0;
 	int ret;
 
+	k_mutex_lock(&cycle_lock, K_FOREVER);
 	wdt_mon_alive(WDT_CH_MEASURE, WDT_MEASURE_TIMEOUT_S);
 	ret = measure_once(&m);
 	if (m_out) {
@@ -75,6 +77,7 @@ int app_measure_and_store(bool manual, struct measurement *m_out, struct record 
 		LOG_ERR("measurement failed (%d) - not stored", ret);
 		(void)ble_adv_update(true);
 		wdt_mon_disarm(WDT_CH_MEASURE);
+		k_mutex_unlock(&cycle_lock);
 		return ret;
 	}
 
@@ -91,11 +94,10 @@ int app_measure_and_store(bool manual, struct measurement *m_out, struct record 
 		r.flags |= RECORD_FLAG_FIRST_AFTER_BOOT;
 		first_record_after_boot = false;
 	}
-	r.seq = storage_next_seq();
 
 	ret = storage_append(&r);
 	if (ret) {
-		LOG_ERR("record %u not stored (%d)", r.seq, ret);
+		LOG_ERR("record %u storage degraded (%d)", r.seq, ret);
 	} else if (m.lidar_ret != -ENOTSUP) {
 		/*
 		 * Surviving the full-load rail burst and storing its record is the
@@ -108,6 +110,7 @@ int app_measure_and_store(bool manual, struct measurement *m_out, struct record 
 	}
 	(void)ble_adv_update(ret != 0);
 	wdt_mon_disarm(WDT_CH_MEASURE);
+	k_mutex_unlock(&cycle_lock);
 	return ret;
 }
 
@@ -121,6 +124,21 @@ static void printk_out(void *ctx, const char *fmt, ...)
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	LOG_INF("%s", line);
+}
+
+/* Keep the same deadline across supervisor wake-ups, including without RTC. */
+static bool wait_changed(uint32_t seconds)
+{
+	int64_t end = k_uptime_get() + (int64_t)seconds * 1000;
+	int64_t left;
+
+	while ((left = end - k_uptime_get()) > 0) {
+		wdt_mon_alive(WDT_CH_MAIN, WDT_MAIN_TIMEOUT_S);
+		if (k_sem_take(&period_changed, K_MSEC(MIN(left, 3600000))) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 int main(void)
@@ -154,15 +172,22 @@ int main(void)
 	if (ret) {
 		LOG_ERR("time_init: %d", ret);
 	}
-	ret = storage_init();
+	ret = wdt_mon_init();
 	if (ret) {
-		LOG_ERR("storage_init: %d", ret);
+		LOG_ERR("wdt_mon_init: %d", ret);
 	}
+	/* Load the reset counter before probing QSPI, so repeated stalls can
+	 * fall back to internal storage on a watchdog reboot. */
+	wdt_mon_alive(WDT_CH_MAIN, 120);
 	ret = config_init();
 	if (ret) {
 		LOG_ERR("config_init: %d", ret);
 	}
-	(void)diag_count_boot(); /* needs the settings subsystem (config_init) */
+	(void)diag_count_boot();
+	ret = storage_init();
+	if (ret) {
+		LOG_ERR("storage_init: %d", ret);
+	}
 	storage_stats_load();
 	(void)time_restore_saved();
 	(void)diag_log_boot();
@@ -178,10 +203,6 @@ int main(void)
 	ret = usb_pm_init();
 	if (ret) {
 		LOG_ERR("usb_pm_init: %d", ret);
-	}
-	ret = wdt_mon_init();
-	if (ret) {
-		LOG_ERR("wdt_mon_init: %d", ret);
 	}
 
 	LOG_INF("ready - type 'help' in the USB shell (rail is OFF)");
@@ -200,7 +221,7 @@ int main(void)
 		}
 		if (period != 0) {
 			/* Bench mode: fixed period from the shell / Kconfig. */
-			if (!first && k_sem_take(&period_changed, K_SECONDS(period)) == 0) {
+			if (!first && wait_changed(period)) {
 				first = true;
 				continue;
 			}
@@ -229,9 +250,9 @@ int main(void)
 				/*
 				 * Clock never set (sync forgotten at installation): still
 				 * measure every interval from boot so nothing is lost; the
-				 * records land in rec_notime.bin, ordered by seq.
+				 * records land in rec_notime_*.bin, ordered by seq.
 				 */
-				if (!first && k_sem_take(&period_changed, K_MINUTES(c.sched_interval_min)) == 0) {
+				if (!first && wait_changed(c.sched_interval_min * 60U)) {
 					first = true;
 					continue;
 				}
@@ -254,11 +275,7 @@ int main(void)
 		struct measurement m;
 		struct record r;
 
-		if (cal_live_is_on()) {
-			LOG_WRN("scheduled measurement skipped: live mode active");
-			k_sleep(K_SECONDS(60));
-			continue;
-		}
+		/* Live sampling yields sensor_lock to this scheduled cycle. */
 		led_pulse(50);
 		if (app_measure_and_store(false, &m, &r) == 0) {
 			LOG_INF("record %u stored (%u total)", r.seq, storage_record_count());
