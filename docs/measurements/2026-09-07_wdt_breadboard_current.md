@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # Breadboard sleep current with the watchdog build — 2026-09-07
 
 Setup: TFmini breadboard as in `2026-09-03_breadboard_current.md` (U2 = NJU7223F50, TFmini

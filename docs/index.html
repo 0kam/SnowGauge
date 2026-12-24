@@ -1,29 +1,75 @@
-<!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnowGauge</title>
-<link rel="icon" href="app/favicon.png">
-<style>
-  body { font-family: system-ui, sans-serif; margin: 0; background: #00031d; color: #eceff1; }
-  main { max-width: 640px; margin: 0 auto; padding: 24px 16px; text-align: center; }
-  img { width: min(90%, 480px); }
-  a.btn { display: block; margin: 12px auto; max-width: 420px; padding: 16px; border-radius: 12px; background: #1976d2; color: #fff; text-decoration: none; font-size: 20px; font-weight: 600; }
-  a.btn.sec { background: #37474f; }
-  p { color: #b0bec5; }
-</style>
-</head>
-<body>
-<main>
-  <img src="assets/logo/logo_dark_800.png" alt="SnowGauge">
-  <p>積雪深ロガー SnowGauge</p>
-  <a class="btn" href="app/">現地アプリを開く（Android / PC の Chrome）</a>
-  <a class="btn sec" href="app/usb.html">PC で USB 回収</a>
-  <p>回収は同期や再校正の前に行います。新ファームへの更新前に、現地アプリの「1. 接続状況と同期」で 2026-12-24a 以降を確認してください。</p>
-  <a class="btn sec" href="https://github.com/0kam/SnowGauge#はじめての方へこの順に読む">使い方・ドキュメント（GitHub）</a>
-  <a class="btn sec" href="https://github.com/0kam/SnowGauge/releases">ファームウェアのダウンロード</a>
-  <a class="btn sec" href="breadboard_guide.html">ブレッドボード配線ガイド</a>
+---
+layout: frame
+title: 積雪深ロガーの使い方
+---
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <div class="eyebrow">{% include icon.html name="snow" %} SnowGauge Field Guide</div>
+      <h1>積雪深ロガーの使い方</h1>
+      <p>SnowGauge の組み立てから現地での設置、<br>記録の回収、データの読み方まで。</p>
+      <div class="actions">
+        <a class="btn primary" href="app/">{% include icon.html name="phone" %}現地アプリを開く</a>
+        <a class="btn" href="app/usb.html">{% include icon.html name="usb" %}USB で回収</a>
+      </div>
+    </div>
+  </section>
+  <div class="wrap handbook">
+    <section id="guide">
+      {% assign guide = site.data.manual.first %}
+      <h2>{{ guide.title }}</h2>
+      <ol class="chapters">
+        {% for entry in guide.items %}
+        <li><a href="{{ entry.file | replace: '.md', '.html' }}">
+          <span class="symbol">{% include icon.html name=entry.icon %}</span>
+          <span><strong><b>0{{ forloop.index }}</b>{{ entry.title }}</strong><small>{{ entry.summary }}</small></span>
+          {% include icon.html name="right" %}
+        </a></li>
+        {% endfor %}
+      </ol>
+    </section>
+    <aside>
+      <section class="field">
+        <h2>{% include icon.html name="flag" %}現地で使う手順</h2>
+        <a href="04_app.html#13-出発前の更新確認">出発前の準備{% include icon.html name="arrow" %}</a>
+        <a href="04_app.html#設置時">設置と基準設定（ZERO）{% include icon.html name="arrow" %}</a>
+        <a href="04_app.html#巡回時データ回収">巡回時のデータ回収{% include icon.html name="arrow" %}</a>
+        <a href="04_app.html#8-困ったとき">接続・保存に困ったとき{% include icon.html name="arrow" %}</a>
+        <p>巡回時は、時刻の同期や基準の変更より先に CSV と ZIP を保存し、内容を確認してください。</p>
+      </section>
+      <section class="downloads">
+        <h2>{% include icon.html name="download" %}ダウンロード</h2>
+        <a href="https://github.com/0kam/SnowGauge/releases/latest">ファームウェア<span>最新版</span>{% include icon.html name="open" %}</a>
+        <a href="https://github.com/0kam/SnowGauge/releases/latest/download/SnowGauge-USB.html">USB 回収ツール<span>HTML</span>{% include icon.html name="download" %}</a>
+        <a href="01_parts.csv" download>部品表<span>CSV</span>{% include icon.html name="download" %}</a>
+        <p>ファームの更新前に、現地アプリの版が 2026-12-24a 以降か確認してください。</p>
+      </section>
+    </aside>
+  </div>
+  <div class="library">
+    <div class="wrap">
+      {% for group in site.data.manual offset:1 %}
+      <section id="{{ group.id }}">
+        <h2>{{ group.title }}</h2>
+        {% for entry in group.items %}
+        <a href="{{ entry.file | replace: '.md', '.html' }}">
+          {% if group.id == 'reports' %}<time>{{ entry.file | split: '/' | last | slice: 0,10 }}</time>{% endif %}
+          {{ entry.title }}{% if entry.lang == 'en' %}<span>英語</span>{% endif %}{% include icon.html name="right" %}
+        </a>
+        {% endfor %}
+        {% if group.id == 'reference' %}
+        <a href="breadboard_guide.html">ブレッドボード配線図（TFmini Plus）{% include icon.html name="right" %}</a>
+        <a href="breadboard_guide_tsd20.html">ブレッドボード配線図（TSD20）{% include icon.html name="right" %}</a>
+        <a href="https://github.com/0kam/SnowGauge/blob/main/pcb/README.md">基板の回路とピン配置{% include icon.html name="open" %}</a>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </div>
+    <nav class="wrap developers" aria-label="開発者向け">
+      <strong>開発用資料</strong>
+      <a href="https://github.com/0kam/SnowGauge/blob/main/SnowGauge_設計仕様書_v0.17.md">設計仕様書 {% include icon.html name="open" %}</a>
+      <a href="https://github.com/0kam/SnowGauge/blob/main/firmware/README.md">ファームウェア {% include icon.html name="open" %}</a>
+      <a href="https://github.com/0kam/SnowGauge/blob/main/docs/app/README.md">回収アプリ {% include icon.html name="open" %}</a>
+    </nav>
+  </div>
 </main>
-</body>
-</html>

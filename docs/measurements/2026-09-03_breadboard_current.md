@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # Breadboard current measurements — 2026-09-03
 
 Setup: breadboard (docs/breadboard_guide.html, resistor substitutes R3=150Ω, R4=R5=10k,

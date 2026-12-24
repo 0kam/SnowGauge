@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # 06. Bluetooth で記録を回収できないとき
 
 用意するものは、PC、通信対応の USB-C ケーブル、事前に保存した [**SnowGauge-USB.html**](https://github.com/0kam/SnowGauge/releases/download/fw-2026-12-24/SnowGauge-USB.html) です。PC の Chrome または Edge で開きます。ネット接続やソフトのインストールは不要です。[ブラウザ版](https://0kam.github.io/SnowGauge/app/usb.html) も同じ手順です。

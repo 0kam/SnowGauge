@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # PONO TSD20 — protocol notes for the firmware variant (step 5)
 
 Source: TSD20 user manual (PDF hosted by Akizuki, https://akizukidenshi.com/goodsaffix/TSD20%20user%20manual.pdf), read 2026-09-04. Product page: 秋月 131304.

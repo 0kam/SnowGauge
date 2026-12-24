@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | default: page.name | escape }} | SnowGauge</title>
+  <link rel="icon" href="{{ '/app/favicon.png' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/manual/site.css' | relative_url }}">
+  <script src="{{ '/assets/manual/site.js' | relative_url }}" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#main">本文へ移動</a>
+<header class="mast">
+  <div class="wrap bar">
+    <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/logo/logo_light_800.png' | relative_url }}" width="800" height="152" alt="SnowGauge"><span>ドキュメント</span></a>
+    <nav class="sections" aria-label="資料一覧">
+      {% for group in site.data.manual %}<a href="{{ '/' | relative_url }}#{{ group.id }}">{{ group.title }}</a>{% endfor %}
+    </nav>
+    <button class="search-button" type="button" aria-label="文書を検索" aria-haspopup="dialog" hidden>{% include icon.html name="search" %}<span>文書を検索</span><kbd>/</kbd></button>
+    <details class="compact">
+      <summary aria-label="メニュー">{% include icon.html name="menu" %}</summary>
+      <nav aria-label="メニュー">
+        {% for group in site.data.manual %}<a href="{{ '/' | relative_url }}#{{ group.id }}">{{ group.title }}</a>{% endfor %}
+        <a href="{{ '/app/' | relative_url }}">現地アプリを開く</a>
+        <a href="{{ '/app/usb.html' | relative_url }}">USB で回収</a>
+      </nav>
+    </details>
+  </div>
+</header>
+{{ content }}
+<footer class="end">
+  <div class="wrap"><a href="{{ '/' | relative_url }}">SnowGauge ドキュメント</a>
+  <a href="https://github.com/0kam/SnowGauge">GitHub {% include icon.html name="open" %}</a>
+  <a href="#top">ページ上部へ ↑</a></div>
+</footer>
+<dialog id="search" aria-label="文書を検索" data-index="{{ '/search.json' | relative_url }}">
+  <div class="query">{% include icon.html name="search" %}<input type="search" aria-label="検索語" placeholder="文書を検索" autocomplete="off" autofocus>
+    <button type="button" aria-label="検索を閉じる">{% include icon.html name="close" %}</button>
+  </div>
+  <p role="status"></p>
+  <div class="results"></div>
+</dialog>
+</body>
+</html>

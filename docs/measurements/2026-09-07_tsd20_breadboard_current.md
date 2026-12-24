@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # Breadboard current measurements, TSD20 variant — 2026-09-07
 
 Setup: same breadboard as `2026-09-03_breadboard_current.md` with **U2 = NJU7223F33 and a

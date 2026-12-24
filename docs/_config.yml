@@ -1,0 +1,8 @@
+title: SnowGauge
+lang: ja
+baseurl: /SnowGauge
+repository: 0kam/SnowGauge
+plugins:
+  - jekyll-relative-links
+titles_from_headings:
+  strip_title: false

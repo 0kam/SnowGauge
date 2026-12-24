@@ -1,18 +1,21 @@
+---
+layout: guide
+---
 # 05. データの見方
 
 アプリ（04 章）で保存した CSV を、表計算ソフトや Python で読むための説明です。
-列の正確な定義は [record_format.md](record_format.md) が正本です（ここでは重複させません）。
+列の正確な定義は [記録形式と保存領域](record_format.md) が正本です（ここでは重複させません）。
 
 ---
 
 ## 1. ファイルの名前と中身
 
-### CSV（ふつうはこれだけ使う）
+### CSV（集計・解析用）
 
-- ファイル名: **`<本体名>_<保存日時>.csv`**、例 `SG-3F2A_2026-12-31-03-15-20Z.csv`
+- ファイル名: **`<本体名>_<保存日時>.csv`**、例 `SG-TSD-XXXX_2026-12-31-03-15-20Z.csv`
   - 本体名 = Bluetooth に出る `SG-TFM-XXXX`（TFmini 版）/ `SG-TSD-XXXX`（TSD20 版）。旧ファームウェアは `SG-XXXX`。
   - 保存日時は記録を取得した時刻（**UTC**）です。観測時刻ではありません。
-- 1 行目が見出し、2 行目以降が 1 観測 = 1 行。UTF-8（BOM 付き）・改行 CRLF。Excel でそのまま開けます。Mac の Excel は CSV を Shift_JIS として開くので、その場合はアプリ側で Shift_JIS 版を保存してください（[04_app.md](04_app.md) パネル 2 に実測表）。
+- 1 行目が見出し、2 行目以降が 1 観測 = 1 行。UTF-8（BOM 付き）・改行 CRLF。Excel でそのまま開けます。Mac の Excel は CSV を Shift_JIS として開くので、その場合はアプリ側で Shift_JIS 版を保存してください（[現地アプリの使い方](04_app.md) パネル 2 に実測表）。
 - 列の並びと意味: [record_format.md の「CSV export」](record_format.md#csv-export-web-bluetooth-page-docsapp) を見てください。
 - 同じ機器の複数回の回収には重なる記録があります。全期間が揃ったかを ZIP の照合結果と野帳で確認します。
 
@@ -37,7 +40,7 @@
 | `flags` | 本体が付けた印。`\|` 区切り（第 3 節） |
 | `dist_cm` | **斜距離**の中央値（cm）。センサから雪面までの、センサの向きに沿った距離。有効値がないときは空 |
 | `dist_var_cm2`, `strength`, `n_frames`, `n_valid`, `n_out_of_range` | 品質（第 4 節） |
-| `tilt_deg` | センサ光軸の傾き（真下方向からの角度）。`pitch_deg` は基板面内（電池端子側へ +）、`roll_deg` は基板面外（部品面側へ +）の成分。基板は筐体内で鉛直（USB 左・センサ端子 J2 上）に取り付ける前提。定義と図は [coordinate_system.md](coordinate_system.md) |
+| `tilt_deg` | センサ光軸の傾き（真下方向からの角度）。`pitch_deg` は基板面内（電池端子側へ +）、`roll_deg` は基板面外（部品面側へ +）の成分。基板は筐体内で鉛直（USB 左・センサ端子 J2 上）に取り付ける前提。定義と図は [取付姿勢と座標系](coordinate_system.md) |
 | `imu_temp_c` | 基板上の温度。気温の目安（直射日光・筐体内なので参考値） |
 | `lidar_temp_c` | 距離センサの**内部**温度。50〜75 °C は正常で、気温ではありません。TSD20 版は出力がないので空 |
 | `vbat_start_mv`, `vbat_end_mv` | 電池電圧（mV）、センサ通電の直後と直前。`end` の方が負荷時。4400 未満は交換時期 |
@@ -133,12 +136,14 @@ df["snow_depth_cm"] = (d0_new - df["dist_cm"]) * np.cos(np.radians(df["tilt_deg"
 
 ## 8. 生データ（.bin）から CSV を作る
 
-アプリの CSV が使えないとき（消してしまった、壊れた）、「生データ保存」の `.bin` から Python で復元できます。
+まず回収 ZIP を展開し、`SnowGauge.csv` を確認します。原本から再計算するときは、[復号スクリプト](https://github.com/0kam/SnowGauge/blob/main/tools/decode_records.py) と展開した `raw` フォルダを使います。リポジトリ直下に `raw` を置いた例です。存在する保存先のコマンドだけ実行します。
 
 ```bash
-python3 tools/decode_records.py SG-3F2A_rec_202612.bin SG-3F2A_rec_202701.bin > records.csv
+python3 tools/decode_records.py raw/rec_*.bin > external.csv
+python3 tools/decode_records.py raw/mirror.bin > internal.csv
 ```
 
+- 復号スクリプトは両保存先の重複・競合を照合しません。2 つの CSV をそのまま結合せず、通番と `sources.csv` を確認してください。
 - 列は `seq, epoch, time_utc, flags, dist_cm, var_cm2, strength, n_frames, n_valid, n_oor, tilt_deg, pitch_deg, roll_deg, imu_temp_c, lidar_temp_c, vbat_start_mv, vbat_end_mv`。**サイト情報・現地時刻・積雪深の列はありません**（第 6 節の式で計算、サイト情報は `site.json` を見る）。
 - 壊れた記録は飛ばして、標準エラー出力に件数が出ます。
 - USB シェル（03 章）で `rec hex 5` と打って出た 16 進の行を `--hex "…"` に渡すと、1 件ずつ復元することもできます。USB で全件を文字として吸い出すなら `python3 tools/sgshell.py --file dump.txt "rec dump 0"`（pyserial が必要）。

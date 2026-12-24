@@ -1,0 +1,32 @@
+---
+layout: null
+---
+[
+{% assign separator = '' %}
+{% for group in site.data.manual %}
+  {% for entry in group.items %}
+    {% assign doc = site.pages | where: 'path', entry.file | first %}
+    {% assign html = doc.content %}
+    {% unless html contains '<h2 id="' %}{% assign html = html | markdownify %}{% endunless %}
+    {% assign parts = html | replace: '<h3 id="', '<h2 id="' | replace: '</h3>', '</h2>' | split: '<h2 id="' %}
+    {% for part in parts %}
+      {% assign url = doc.url | relative_url %}
+      {% assign heading = "" %}
+      {% assign body = part %}
+      {% unless forloop.first %}
+        {% assign anchor = part | split: '"' | first %}
+        {% assign url = url | append: '#' | append: anchor %}
+        {% assign heading = part | split: '</h2>' | first | prepend: '<h2 id="' | strip_html %}
+        {% assign body = part | split: '</h2>' | last %}
+      {% endunless %}
+      {{ separator }}{
+        "title": {{ entry.title | jsonify }},
+        "heading": {{ heading | jsonify }},
+        "url": {{ url | jsonify }},
+        "body": {{ body | strip_html | normalize_whitespace | replace: '&lt;', '<' | replace: '&gt;', '>' | replace: '&amp;', '&' | jsonify }}
+      }
+      {% assign separator = ',' %}
+    {% endfor %}
+  {% endfor %}
+{% endfor %}
+]

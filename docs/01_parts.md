@@ -1,11 +1,14 @@
+---
+layout: guide
+---
 # 01. 部品購入（SnowGauge 部品表 / BOM）
 
 対象: **PCB v1.2**（TFmini Plus 版・TSD20 版共通基板）および同一トポロジの**ブレッドボード版**。
 読者: 電子工作が初めての学生。型番・ファイル名は英語のままにしてあります。
 
 > **この表が BOM の唯一の正です。**
-> 設計仕様書 §6 は設計根拠の記録です（v0.12 で v1.2 の数量に修正済み、最新は v0.13）。購入数量はこのページの表に従ってください。
-> 電気的なつながり（どのピンに何が付くか）の正は [pcb/README.md](../pcb/README.md) です。
+> 設計仕様書 §6 は設計根拠の記録です。購入数量はこのページの表に従ってください。
+> 電気的なつながり（どのピンに何が付くか）の正は [基板の回路とピン配置](https://github.com/0kam/SnowGauge/blob/main/pcb/README.md) です。
 
 [^spec6]: 資料間で食い違いがある場合は pcb/README.md > docs/gen_breadboard.py の PARTS > 設計仕様書 の順に優先しています（CLAUDE.md の取り決め）。
 
@@ -47,7 +50,7 @@
 
 | 記号 | 部品 | 値/型番 | 数量 | 購入先リンク | 備考 |
 |---|---|---|---|---|---|
-| — | プリント基板 | SnowGauge PCB v1.2（64 × 50 mm, 2 層） | 1 | JLCPCB（[pcb/SnowGauge_v1.2_gerbers.zip](../pcb/SnowGauge_v1.2_gerbers.zip) をアップロード） | 最小 5 枚。注文手順は [02_assembly.md](02_assembly.md) §B |
+| — | プリント基板 | SnowGauge PCB v1.2（64 × 50 mm, 2 層） | 1 | JLCPCB（[pcb/SnowGauge_v1.2_gerbers.zip](https://github.com/0kam/SnowGauge/raw/refs/heads/main/pcb/SnowGauge_v1.2_gerbers.zip) をアップロード） | 最小 5 枚。注文手順は [組み立て手順](02_assembly.md) §B |
 | J1, J2 | ネジ端子台 2P | **5.08 mm ピッチ・連結型**（TB111-2 / MKDS-1,5 系） | **3** | [秋月 102333](https://akizukidenshi.com/catalog/g/g102333/) | J1 = 電池（1 個）。J2 = 2 個をスライドして連結し 4 極にする（TFmini 用） |
 | A1 ソケット | ピンソケット 1×7（2.54 mm、低背） | メス 1×7 | 2 | [秋月 104285](https://akizukidenshi.com/catalog/g/g104285/) | XIAO を差し替え可能にする。基板穴 0.89 mm: 丸ピン加工品や一般的な板ピン品は可、**0.64 mm 角ピンの製品は避ける** |
 | J3 | ピンヘッダ 1×4（2.54 mm） | オス 1×4 | 1 | [秋月 100167](https://akizukidenshi.com/catalog/g/g100167/)（40P を折って使う） | 予備 I2C（SCL / SDA / GND / 3V3）。使わなければ省略可 |
@@ -73,7 +76,7 @@
 | — | LiDAR（廉価側） | PONO **TSD20** | 1 | [秋月 131304](https://akizukidenshi.com/catalog/g/g131304/) | ¥2,580。8 m@100 kLux、3.3 V 駆動、UART/I2C。TFmini Plus の代わりに使う |
 | U2 | 3.3 V LDO（測定時のみ ON） | **NJU7223F33**（2 個目） | 1 | [秋月 100432](https://akizukidenshi.com/catalog/g/g100432/) | NJU7223F50 の代わり。基板シルク「U2: F50=TFmini / F33=TSD20」 |
 
-注意: TSD20 用ファームウェアは TFmini 版とは**別ビルド**です（`firmware/overlay-tsd20.conf`、BLE 名が `ST-XXXX` になる。[docs/03_firmware.md](03_firmware.md)）。TSD20 のリード線はコネクタ側で左から 白・赤・黄・緑・水色・黒 = ピン 1〜6（**赤 = 3.3 V、黄 = TX、緑 = RX、黒 = GND**、白・水色 = NC。手持ち品で確認）（[tsd20_protocol.md](tsd20_protocol.md)、ブレッドボードは [breadboard_guide_tsd20.html](https://0kam.github.io/SnowGauge/breadboard_guide_tsd20.html)）。**逆接・過電圧保護がない**ので、U2 が F33 になっていることを確認してからつなぐこと。
+注意: TSD20 用ファームウェアは TFmini 版とは**別ビルド**です（`firmware/overlay-tsd20.conf`、BLE 名が `SG-TSD-XXXX` になる。[書き込み手順](03_firmware.md)）。TSD20 のリード線はコネクタ側で左から 白・赤・黄・緑・水色・黒 = ピン 1〜6（**赤 = 3.3 V、黄 = TX、緑 = RX、黒 = GND**、白・水色 = NC。手持ち品で確認）（[tsd20_protocol.md](tsd20_protocol.md)、ブレッドボードは [breadboard_guide_tsd20.html](https://0kam.github.io/SnowGauge/breadboard_guide_tsd20.html)）。**逆接・過電圧保護がない**ので、U2 が F33 になっていることを確認してからつなぐこと。
 
 ## 3. 概算（1 台）
 

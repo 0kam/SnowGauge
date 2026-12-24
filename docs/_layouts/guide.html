@@ -1,0 +1,60 @@
+---
+layout: frame
+---
+{% for group in site.data.manual %}
+  {% for entry in group.items %}
+    {% if entry.file == page.path %}
+      {% assign chapter = entry %}
+      {% assign section = group %}
+      {% unless forloop.first %}
+        {% assign prev_index = forloop.index0 | minus: 1 %}
+        {% assign previous = group.items[prev_index] %}
+      {% endunless %}
+      {% assign following = group.items[forloop.index] %}
+    {% endif %}
+  {% endfor %}
+{% endfor %}
+<main id="main" class="wrap reader">
+  <nav class="trail" aria-label="パンくず">
+    <a href="{{ '/' | relative_url }}#{{ section.id }}">{{ section.title }}</a>{% include icon.html name="right" %}
+    <span>{{ chapter.title }}</span>
+    <button class="print" type="button" hidden>{% include icon.html name="print" %}印刷</button>
+  </nav>
+  <nav class="shelf" aria-label="文書一覧">
+    {% for group in site.data.manual %}
+    <details {% if group.id == section.id %}open{% endif %}>
+      <summary>{{ group.title }}</summary>
+      {% for entry in group.items %}
+      <a href="{{ entry.file | replace: '.md', '.html' | relative_url }}"{% if entry.file == page.path %} aria-current="page"{% endif %}>
+        {% if group.id == 'guide' %}<b>0{{ forloop.index }}</b>{% endif %}{{ entry.title }}
+      </a>
+      {% endfor %}
+    </details>
+    {% endfor %}
+    <a class="go" href="{{ '/app/' | relative_url }}">現地アプリを開く {% include icon.html name="open" %}</a>
+    <a class="go" href="{{ '/app/usb.html' | relative_url }}">USB で回収 {% include icon.html name="open" %}</a>
+  </nav>
+  {% assign headings = content | split: '<h2 id="' %}
+  {% if headings.size > 1 %}
+  <details class="contents" open>
+    <summary>このページの目次</summary>
+    <nav aria-label="このページの目次">
+      {% for part in headings offset:1 %}
+      {% assign id = part | split: '"' | first %}
+      <a href="#{{ id }}">{{ part | split: '</h2>' | first | prepend: '<h2 id="' | strip_html }}</a>
+      {% endfor %}
+    </nav>
+  </details>
+  {% endif %}
+  <div class="paper">
+    <article lang="{{ chapter.lang | default: 'ja' }}">
+      {% unless content contains '<h1' %}<h1>{{ page.title | default: chapter.title | escape }}</h1>{% endunless %}
+      {{ content | replace: '<table>', '<div class="scroll"><table>' | replace: '</table>', '</table></div>' }}
+    </article>
+    <nav class="turn" aria-label="前後の文書">
+      {% if previous %}<a href="{{ previous.file | replace: '.md', '.html' | relative_url }}"><small>← 前へ</small>{{ previous.title }}</a>{% endif %}
+      {% if following %}<a class="next" href="{{ following.file | replace: '.md', '.html' | relative_url }}"><small>次へ →</small>{{ following.title }}</a>{% endif %}
+      <a class="list" href="{{ '/' | relative_url }}#{{ section.id }}">{{ section.title }}の一覧へ</a>
+    </nav>
+  </div>
+</main>

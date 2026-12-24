@@ -1,3 +1,6 @@
+---
+layout: guide
+---
 # SnowGauge record format (v1) and storage layout
 
 Source of truth: `firmware/src/record.h` (layout), `firmware/src/storage.h`
@@ -18,7 +21,7 @@ Source of truth: `firmware/src/record.h` (layout), `firmware/src/storage.h`
 | 18 | 2 | n_frames | checksum-good frames in the burst (N=100 nominal) |
 | 20 | 2 | n_valid | frames used for the distance statistics |
 | 22 | 2 | n_out_of_range | sentinel (TFmini 0/65535 cm, TSD20 50000 mm) + saturated + weak-signal frames |
-| 24 | 2 | tilt | 0.01°, angle between gravity and the LiDAR optical axis (deviation from nadir; definitions and figure: [coordinate_system.md](coordinate_system.md)); -32768 = IMU failed. Optical axis in the IMU frame = build option `SNOWGAUGE_SENSOR_AXIS`: **−Y** for the vertical PCB in the enclosure (USB left, sensor terminal J2 up; firmware from 2026-09-11 on), +Y for the 2026-09-07…09-11 mount (USB right), ±Z (board normal) for a flat board and for all earlier firmware |
+| 24 | 2 | tilt | 0.01°, angle between gravity and the LiDAR optical axis (deviation from nadir; definitions and figure: [取付姿勢と座標系](coordinate_system.md)); -32768 = IMU failed. Optical axis in the IMU frame = build option `SNOWGAUGE_SENSOR_AXIS`: **−Y** for the vertical PCB in the enclosure (USB left, sensor terminal J2 up; firmware from 2026-09-11 on), +Y for the 2026-09-07…09-11 mount (USB right), ±Z (board normal) for a flat board and for all earlier firmware |
 | 26 | 2 | pitch | 0.01°, signed component of the deviation toward IMU +X (in the PCB plane, toward the USB side) |
 | 28 | 2 | roll | 0.01°, signed component toward IMU +Z (out of the PCB plane, component side) in the ±Y builds; toward +Y in the Z build |
 | 30 | 2 | imu_temp | 0.1 °C, signed (environment proxy) |
@@ -88,7 +91,7 @@ record and marks records TIME_ESTIMATED until the next external sync.
 
 ## Shell
 
-Bench shell commands (`rec`, `time`, `cfg`, `cal`, …) are listed in [firmware/README.md](../firmware/README.md).
+Bench shell commands (`rec`, `time`, `cfg`, `cal`, …) are listed in [firmware/README.md](https://github.com/0kam/SnowGauge/blob/main/firmware/README.md).
 
 ## Offline decoding
 

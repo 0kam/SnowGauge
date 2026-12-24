@@ -1,0 +1,58 @@
+# Paths are relative to docs/. The order here also sets the reading order.
+- id: guide
+  title: 利用ガイド
+  items:
+    - file: 01_parts.md
+      title: 部品をそろえる
+      icon: box
+      summary: センサー別の部品表、購入先、費用
+    - file: 02_assembly.md
+      title: 本体を組み立てる
+      icon: tools
+      summary: 配線、基板へのはんだ付け、通電チェック
+    - file: 03_firmware.md
+      title: ファームウェアを書き込む
+      icon: chip
+      summary: TSD20・TFmini Plus の選択と更新
+    - file: 04_app.md
+      title: 現地アプリを使う
+      icon: phone
+      summary: 設置、時刻合わせ、基準設定、記録の回収
+    - file: 05_data.md
+      title: 観測データを読む
+      icon: chart
+      summary: CSV の列、品質フラグ、積雪深の再計算
+    - file: 06_usb_recovery.md
+      title: USB で記録を回収する
+      icon: usb
+      summary: Bluetooth 不調時の手順と ZIP の照合
+- id: reference
+  title: 技術資料
+  items:
+    - file: coordinate_system.md
+      title: 基板の取付姿勢と座標系
+    - file: record_format.md
+      title: 記録形式と保存領域
+      lang: en
+    - file: tsd20_protocol.md
+      title: TSD20 の通信仕様
+      lang: en
+- id: reports
+  title: 検証記録
+  items:
+    - file: measurements/2026-12-24_field_reliability.md
+      title: 記録保全・回収・校正の検証
+    - file: measurements/2026-12-24_qspi_storage.md
+      title: 外部フラッシュの記録欠落試験
+    - file: measurements/2026-09-11_pcb_v1.2_current.md
+      title: 基板 v1.2 の消費電流
+      lang: en
+    - file: measurements/2026-09-07_tsd20_breadboard_current.md
+      title: TSD20 版の消費電流
+      lang: en
+    - file: measurements/2026-09-07_wdt_breadboard_current.md
+      title: ウォッチドッグ有効時の待機電流
+      lang: en
+    - file: measurements/2026-09-03_breadboard_current.md
+      title: ブレッドボード版の消費電流
+      lang: en

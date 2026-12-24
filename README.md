@@ -7,6 +7,8 @@
 
 # SnowGauge
 
+**[SnowGauge ドキュメント](https://0kam.github.io/SnowGauge/)**　[利用ガイド](https://0kam.github.io/SnowGauge/#guide) ・ [技術資料](https://0kam.github.io/SnowGauge/#reference) ・ [検証記録](https://0kam.github.io/SnowGauge/#reports)
+
 山岳・亜高山帯の無人サイトで 2 年間の連続運用を目指す、低価格・低消費電力の積雪深ロガーです。
 近赤外レーザー測距（TFmini Plus / TSD20）で雪面までの斜距離を測り、IMU の傾斜で補正して積雪深に換算します。
 スマホ（Android Chrome）の Web Bluetooth ページで時刻合わせ・データ回収・設定を行います。
