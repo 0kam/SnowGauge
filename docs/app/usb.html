@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:">
+<title>SnowGauge ｜ USBで記録を回収</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f0f5f7;color:#142839;font:16px/1.65 system-ui,sans-serif}
+header{background:#071f33;color:white;padding:16px 6%;font-size:20px;font-weight:700;letter-spacing:.04em}
+header span{font-size:14px;color:#9ee4dd;float:right;padding-top:4px}
+main{max-width:690px;margin:24px auto;padding:0 16px}
+h1{font-size:clamp(22px,4vw,29px);margin:0}
+h2{font-size:18px;margin:0 0 10px}
+p{margin:8px 0}
+section{border:1px solid #d5e1e7;border-radius:16px;background:white;padding:20px;margin:14px 0}
+.notice{border-left:4px solid #c55e14;background:#fff2de;color:#763807;padding:10px 14px}
+button{width:100%;background:#006863;color:white;border:0;border-radius:10px;padding:14px;font:600 17px system-ui;cursor:pointer;margin-top:10px}
+button:hover{background:#054946}
+button:disabled{background:#dce4e8;color:#51626e;cursor:default}
+#state,#result,#verified{white-space:pre-line;overflow-wrap:anywhere;font-weight:600}
+#state{margin-top:12px}
+#verify{max-width:100%;margin:6px 0}
+.ok{color:#00635b}.warn{color:#934310}
+small,summary{color:#455d6e}
+li{margin:5px 0}
+ol{padding-left:24px}
+progress{width:100%;accent-color:#006863}
+</style>
+</head>
+<body>
+<header>SnowGauge <span>USB 回収専用</span></header>
+<main>
+<h1>USBで観測記録を回収</h1>
+<p>PCの Chrome または Edge で開きます。通信は本体とPCの間だけです。記録の消去や設定変更は行いません。</p>
+<section>
+<h2>1　電池を外してから接続</h2>
+<p class="notice"><b>電池を外してから</b>、通信対応のUSBケーブルで本体とPCをつないでください。電池を戻すのはUSBを抜いた後です。</p>
+<p>下のボタンを押し、一覧で <b>SnowGauge</b> を選び「接続」を押します。読取中はケーブルを抜かないでください。</p>
+<button id="read">本体を選んで読み取る</button>
+<progress hidden id="progress"></progress>
+<div id="state" role="status"></div>
+</section>
+<section>
+<h2>2　ZIPを保存して確認</h2>
+<div id="result" role="status"></div>
+<button disabled id="save">ZIPを保存</button>
+<div id="check" hidden>
+<p>ダウンロードしたZIPを下で選ぶと、読み取った内容と一致するか確認できます。ファイルは送信されません。</p>
+<label for="verify">保存したZIPを選択</label><br>
+<input type="file" id="verify" accept=".zip">
+<div id="verified" role="status"></div>
+</div>
+<p>「要確認」が出てもそのまま保存し、ZIPと本体を担当者に渡してください。ZIPには位置情報が含まれる場合があります。</p>
+</section>
+<details><summary>接続できないとき</summary>
+<ol><li>USBの通信ケーブルと接続先を確認し、ほかのシリアル通信アプリを閉じます。</li>
+<li>再度読み取ります。表示された機器名が本体と違う場合は中止してください。</li>
+<li>読み取れなければ画面を撮影し、担当者に相談してください。更新・初期化はしないでください。</li></ol></details>
+<p><small>回収後に再設置する場合、電池を戻してから時刻・基準・観測間隔を確認してください。</small></p>
+</main>
+<script src="cbor.js?v=2026-12-24a"></script>
+<script src="smp.js?v=2026-12-24a"></script>
+<script src="records.js?v=2026-12-24a"></script>
+<script src="usb.js?v=2026-12-24a"></script>
+<script>
+const el = id => document.getElementById(id);
+let current = null;
+const message = (text, cls = '') => { el('state').textContent = text; el('state').className = cls; };
+if (!navigator.serial || !isSecureContext) {
+  el('read').disabled = true;
+  message('PCのChrome または Edge で配布用HTMLを開き直してください。', 'warn');
+}
+el('read').onclick = async () => {
+  let port, opened = false;
+  el('read').disabled = true;
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId:0x2fe3, usbProductId:0x0004 }] });
+    el('save').disabled = true; el('check').hidden = true; el('result').textContent = '';
+    el('verified').textContent = ''; el('verify').value = ''; current = null;
+    el('progress').hidden = false;
+    message('接続中…');
+    await port.open({baudRate:115200, bufferSize:32768});
+    opened = true;
+    await port.setSignals({ dataTerminalReady:true });
+    current = await USBRecovery.recover(port, message);
+    const { snapshot, result:{ report } } = current;
+    const warn = report.warnings.length > 0;
+    message(snapshot.deviceId + '　' + report.summary, warn ? 'warn' : 'ok');
+    el('result').textContent = warn ? ['要確認', ...report.warnings].join('\n') : '内蔵と外部の記録が一致しました。';
+    el('result').className = warn ? 'warn' : 'ok';
+    el('save').disabled = false;
+  } catch (e) {
+    if (e.name !== 'NotFoundError') message('接続または読取に失敗しました。接続先とケーブルを確認してください。\n' + e.message, 'warn');
+  } finally {
+    if (opened) await port.close().catch(() => {});
+    el('progress').hidden = true; el('read').disabled = false;
+  }
+};
+el('save').onclick = () => {
+  if (!current) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(current.blob);
+  a.download = SGData.fileId(current.snapshot) + '.zip';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  el('check').hidden = false;
+};
+el('verify').onchange = async () => {
+  const f = el('verify').files[0], target = current;
+  if (!f || !target) return;
+  let ok = false;
+  try {
+    if (f.size === target.blob.size) {
+      const actual = new Uint8Array(await f.arrayBuffer()), expected = new Uint8Array(await target.blob.arrayBuffer());
+      ok = expected.every((b,i) => b === actual[i]);
+    }
+  } catch (_) {}
+  if (target !== current || f !== el('verify').files[0]) return;
+  el('verified').className = ok ? 'ok' : 'warn';
+  el('verified').textContent = ok ? '保存したZIPと今回の読取内容が一致しました。' : '一致しません。今回保存したZIPを選び直してください。';
+};
+</script>
+</body>
+</html>

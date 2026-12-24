@@ -9,20 +9,20 @@
 
 ### CSV（ふつうはこれだけ使う）
 
-- ファイル名: **`<本体名>_<保存日時>.csv`**、例 `SG-3F2A_2026-12-31-03-15-20.csv`
+- ファイル名: **`<本体名>_<保存日時>.csv`**、例 `SG-3F2A_2026-12-31-03-15-20Z.csv`
   - 本体名 = Bluetooth に出る `SG-TFM-XXXX`（TFmini 版）/ `SG-TSD-XXXX`（TSD20 版）。旧ファームウェアは `SG-XXXX`。
-  - 保存日時はスマホがファイルを作った時刻（**UTC**）です。観測時刻ではありません。
+  - 保存日時は記録を取得した時刻（**UTC**）です。観測時刻ではありません。
 - 1 行目が見出し、2 行目以降が 1 観測 = 1 行。UTF-8（BOM 付き）・改行 CRLF。Excel でそのまま開けます。Mac の Excel は CSV を Shift_JIS として開くので、その場合はアプリ側で Shift_JIS 版を保存してください（[04_app.md](04_app.md) パネル 2 に実測表）。
 - 列の並びと意味: [record_format.md の「CSV export」](record_format.md#csv-export-web-bluetooth-page-docsapp) を見てください。
-- 本体に入っている**全期間**の記録が毎回入ります（消去しない限り、前回と同じ行がもう一度入ります → 第 5 節の重複除去）。
+- 同じ機器の複数回の回収には重なる記録があります。全期間が揃ったかを ZIP の照合結果と野帳で確認します。
 
-### 生データ（保険）
+### 回収 ZIP
 
-アプリの「生データ保存」で出るファイル:
+`README.txt` と `metadata.json` に照合結果・機器名・設定、`sources.csv` に CSV 各行の出所があります。`SnowGauge.csv` は有効な記録がある場合に入ります。
 
-- `<本体名>_rec_YYYYMM.bin` … 本体内のファイルそのもの。**月ごと（UTC の月）**に 1 ファイル、1 記録 = 40 バイト。
-- `<本体名>_rec_notime.bin` … 時計が一度も合っていない間の記録（設置時に同期を忘れた場合など）。
-- `<本体名>_site.json` … サイト名・緯度経度・タイムゾーンとその変更履歴。
+- `raw/rec_*.bin` は外部の記録です。旧版は月別、新版は UTC 月と通番の範囲ごとに最大 96 件。`notime` は時計未設定です。
+- `raw/mirror.bin` は内蔵の控えです。1 件は 40 バイト。旧機器の USB でシェルから復号した場合は正常な枠だけです。
+- 途中終了時は取得できた部分までです。警告とともに原本を保管してください。サイト情報や起動履歴を含むため共有先に注意してください。
 
 ---
 
@@ -33,7 +33,7 @@
 | `device_id`, `site_name`, `lat`, `lon`, `alt_m`, `tz_offset_min` | 本体名とサイト情報。**全行に同じ値が繰り返し**入っています（複数台をつなげるため） |
 | `time_utc` | 観測時刻（UTC）。`2026-12-31T03:00:00Z` |
 | `time_local` | 同じ時刻を現地時刻で。`2026-12-31T12:00:00+09:00`。`tz_offset_min`（分）を足したもの |
-| `seq` | 本体内の通し番号。消去すると 1 から数え直し |
+| `seq` | 本体内の通し番号。0 から開始。保守消去後は再び 0 から |
 | `flags` | 本体が付けた印。`\|` 区切り（第 3 節） |
 | `dist_cm` | **斜距離**の中央値（cm）。センサから雪面までの、センサの向きに沿った距離。有効値がないときは空 |
 | `dist_var_cm2`, `strength`, `n_frames`, `n_valid`, `n_out_of_range` | 品質（第 4 節） |
@@ -44,7 +44,7 @@
 | `d0_cm`, `theta0_deg` | 基準値（設置時の ZERO または積雪深入力で本体に保存されたもの） |
 | `snow_depth_cm` | **積雪深** = `(d0_cm − dist_cm) × cos(tilt_deg)`。基準値がない・距離がないときは空 |
 
-> **注意**: `d0_cm` と `snow_depth_cm` は、**ダウンロードした時点で本体に入っていた基準値**を全行に当てはめて計算しています。途中で基準を取り直した場合、それより前の行の積雪深は正しくありません。第 6 節の方法で計算し直してください。
+> 新版は取得時の校正履歴を固定し、変更が適用される通番ごとに計算します。旧基準は設定日時が判明した期間のみ使います。未取得・履歴の範囲外では積雪深を空欄とし、距離を残します。従来の CSV は回収時の基準を全行に使っているため、取り直し前の期間を確認してください。
 
 ---
 
@@ -85,13 +85,14 @@
 
 ## 5. 複数台・複数回のファイルをつなげる
 
-サイト情報の列が全行に入っているので、そのまま縦につなげられます。**同じ本体を消去せずに何度も回収すると同じ記録が重複する**ので、`device_id` + `time_utc` + `seq` で重複を落とします。
+機器名・通番が同じでも時刻や距離に相違があれば要確認です。完全に同じ行だけを統合し、異なる行は原本と照合します。
 
 ```python
 import glob, pandas as pd
 df = pd.concat(pd.read_csv(f) for f in glob.glob("SG-*.csv"))
 df["time_local"] = pd.to_datetime(df["time_local"], utc=True).dt.tz_convert("Asia/Tokyo")
-df = df.drop_duplicates(["device_id", "time_utc", "seq"]).sort_values(["device_id", "time_utc"])
+df = df.drop_duplicates().sort_values(["device_id", "time_utc"])
+conflicts = df[df.duplicated(["device_id", "seq"], keep=False)]
 df = df[~df["flags"].fillna("").str.contains("manual")]          # 手動測定を除く
 ```
 

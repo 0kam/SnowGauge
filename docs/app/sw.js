@@ -1,15 +1,19 @@
-/* Offline-first: the app shell is served from the cache immediately (no
- * network wait on a weak signal); a background fetch refreshes the cache and
- * the next start uses the new version. Only successful responses are cached.
- */
-const CACHE = 'snowgauge-app-v14';
-const FILES = ['./', './index.html', './app.js', './smp.js', './cbor.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon.png', './logo_dark.png'];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+/* Install a versioned, internally consistent offline app. */
+const CACHE = 'snowgauge-app-v15';
+const VERSION = '2026-12-24a';
+const FILES = ['./', './index.html', './usb.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
+  './apple-touch-icon.png', './favicon.png', './logo_dark.png',
+  ...['app', 'records', 'usb', 'smp', 'cbor'].map(name => './' + name + '.js?v=' + VERSION)];
+self.addEventListener('install', e => e.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  await cache.addAll(FILES.map(f => new Request(new URL(f, self.location), {cache: 'reload'})));
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('snowgauge-app-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(caches.match(e.request).then(cached => {
-    const refresh = fetch(e.request).then(r => { if (r.ok) caches.open(CACHE).then(c => c.put(e.request, r.clone())); return r; }).catch(() => cached);
-    return cached || refresh;
-  }));
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  // Keep HTML, transport and decoder from one release together.
+  e.respondWith(caches.open(CACHE).then(async c => (await c.match(e.request, {ignoreSearch: e.request.mode === 'navigate'})) || fetch(e.request)));
 });

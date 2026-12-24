@@ -29,10 +29,10 @@
   table { border-collapse: collapse; width: 100%; }
   td, th { border-bottom: 1px solid #eee; padding: 8px 4px; text-align: left; vertical-align: middle; }
   td:first-child { width: 40%; }
-  .help { color: #777; font-size: 13px; }
+  .help { color: #526270; font-size: 13px; }
   .value { font-weight: 600; }
   .status { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
-  .ok { color: #2e7d32; } .warn { color: #ef6c00; } .err { color: #c62828; }
+  .ok { color: #2e7d32; } .warn { color: #9a4800; overflow-wrap: anywhere; } .err { color: #c62828; }
   .warnrow { background: #fff3e0; }
   .flagrow td { color: #e65100; font-size: 14px; padding-top: 0; }
   .scroll td, .scroll th { white-space: nowrap; }
@@ -61,7 +61,11 @@
 <div id="nosupport" hidden>このブラウザは Web Bluetooth に対応していません。Android / PC の Chrome を使ってください（iPhone は Bluefy などの対応ブラウザが必要です）。</div>
 
 <section>
-  <h2>1. 同期</h2>
+  <h2>1. 接続状況と同期</h2>
+  <div id="app-version" class="help"></div>
+  <p class="help">回収するときは同期や基準変更の前に、下の「観測データ」で保存してください。記録は本体に残ります。</p>
+  <div id="health" class="status" style="white-space:pre-line"></div>
+  <details><summary>再起動・基準の履歴</summary><pre id="history" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
   <div class="status">本体時刻: <span id="dev-time">-</span><br>サイト: <span id="site-info">-</span><br><span id="tz-info"></span></div>
   <input id="site-name" placeholder="サイト名（例: 苗場A）" style="margin-top:8px">
   <button id="btn-sync" class="needs-conn" disabled>スマホの時刻・位置で同期</button>
@@ -75,7 +79,9 @@
 <section>
   <h2>2. 観測データ</h2>
   <button id="btn-download" class="needs-conn" disabled>ダウンロードして CSV 保存</button>
-  <div id="dl-progress" class="help"></div>
+  <div id="dl-progress" class="help" style="white-space:pre-line" role="status"></div>
+  <button id="btn-raw" class="secondary" disabled>原本・CSV・診断を ZIP で保存</button>
+  <p class="help">保存先で機器名と件数を確認してください。BLE で回収できない場合は <a href="usb.html" target="_blank" rel="noopener">PC 用 USB 回収ツール</a> を使えます。</p>
   <div id="save-fallback" hidden>
     <div class="help">iPhone（Bluefy）はダウンロードを保存できません。<b>「共有して保存」→「ファイルに保存」</b>を使ってください。</div>
     <button id="btn-share" class="secondary">共有して保存</button>
@@ -85,8 +91,8 @@
       <textarea id="save-text" readonly rows="6" style="font-family: ui-monospace, monospace; font-size: 12px"></textarea>
     </details>
   </div>
-  <details><summary>もう一度保存 / 生データ / 文字コード</summary>
-    <div class="row"><button id="btn-csv" class="secondary" disabled>CSV をもう一度保存</button><button id="btn-raw" class="secondary" disabled>生データ保存</button></div>
+  <details><summary>CSV の再保存 / 文字コード</summary>
+    <div class="row"><button id="btn-csv" class="secondary" disabled>CSV をもう一度保存</button></div>
     <label class="help" for="csv-enc">CSV の文字コード</label>
     <select id="csv-enc">
       <option value="utf8bom">UTF-8（標準）</option>
@@ -119,23 +125,22 @@
   </div>
   <div class="row"><button id="btn-live-on" class="needs-conn" disabled>ライブ開始</button><button id="btn-live-off" class="needs-conn secondary" disabled>ライブ停止</button></div>
   <div class="help">ライブ表示中はセンサに通電し続けます（約 120 mA、5 分で自動停止）。照準を確認したら停止してください。</div>
+  <p class="help">ライブ開始後、地面までの斜距離と傾斜を確認してください。TSD20 は信号強度を表示しません。</p>
   <button id="btn-zero" class="needs-conn" disabled>ZERO（無雪の地面）</button>
   <div class="row"><select id="depth-sel" class="needs-conn big" disabled></select><button id="btn-ref-depth" class="needs-conn" disabled>積雪深で基準設定</button></div>
   <div class="help">雪がある状態で設置したときは、プローブで測った現在の積雪深を選んで基準を作ります。</div>
   <button id="btn-cal-status" class="needs-conn secondary" disabled>状態更新</button>
-  <button id="btn-erase" class="needs-conn danger" disabled>全レコード消去</button>
-  <div id="erase-help" class="help"></div>
 </section>
 
 <section>
   <h2>ログ</h2>
   <div id="log"></div>
-  <div class="help" id="app-version"></div>
 </section>
 </main>
 <div id="toast"></div>
-<script src="cbor.js"></script>
-<script src="smp.js"></script>
-<script src="app.js"></script>
+<script src="cbor.js?v=2026-12-24a"></script>
+<script src="smp.js?v=2026-12-24a"></script>
+<script src="records.js?v=2026-12-24a"></script>
+<script src="app.js?v=2026-12-24a"></script>
 </body>
 </html>

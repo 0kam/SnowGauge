@@ -5,27 +5,15 @@
  */
 'use strict';
 
-const APP_VERSION = '2026-12-10a';
+const APP_VERSION = '2026-12-24a';
+const dataTools = typeof module !== 'undefined' ? require('./records.js') : SGData;
+const { decodeRecords, crc16ccitt, isoLocal, RECORD_SCHEMA, CSV_COLUMNS } = dataTools;
 
 /* ---------- project schemas ---------- */
 
 const DEVICE_NAME_PREFIX = 'SG-'; // SG-TFM-XXXX = TFmini Plus build, SG-TSD-XXXX = TSD20 build (older FW: SG-XXXX)
 const FS_DIR = '/lfs1/';
 const SITE_FILE = FS_DIR + 'site.json';
-
-/* 40-byte record v1, see firmware/src/record.h / docs/record_format.md */
-const RECORD_SCHEMA = {
-  size: 40, magic: 0x5347, version: 1,
-  fields: [
-    ['epoch', 'u32', 4], ['seq', 'u32', 8],
-    ['dist_cm', 'u16', 12, { none: 0xffff }], ['dist_var_cm2', 'u16', 14, { none: 0xffff }],
-    ['strength', 'u16', 16], ['n_frames', 'u16', 18], ['n_valid', 'u16', 20], ['n_out_of_range', 'u16', 22],
-    ['tilt_deg', 'i16', 24, { scale: 100 }], ['pitch_deg', 'i16', 26, { scale: 100 }], ['roll_deg', 'i16', 28, { scale: 100 }],
-    ['imu_temp_c', 'i16', 30, { scale: 10 }], ['lidar_temp_c', 'i16', 32, { scale: 10 }],
-    ['vbat_start_mv', 'u16', 34], ['vbat_end_mv', 'u16', 36],
-  ],
-  flags: { 0: 'time_synced', 1: 'time_estimated', 2: 'lidar_ok', 3: 'tilt_ok', 4: 'manual', 5: 'first_after_boot', 6: 'sensor_tsd20', 7: 'retried' },
-};
 
 /* Settings exposed over SMP settings mgmt (firmware/src/config.h). */
 /* kind: 'hhmm' = 30-min picker, 'choice' = fixed list, 'auto' = set by the page (no UI),
@@ -47,11 +35,6 @@ const CAL_LIVE = '53470002-6e63-4d61-8b0c-7a8e9f0b1c2d';
 const CAL_CTRL = '53470003-6e63-4d61-8b0c-7a8e9f0b1c2d';
 const CAL_STATUS = '53470004-6e63-4d61-8b0c-7a8e9f0b1c2d';
 
-/* CSV columns (docs/record_format.md) */
-const CSV_COLUMNS = ['device_id', 'site_name', 'lat', 'lon', 'alt_m', 'tz_offset_min', 'time_utc', 'time_local', 'seq', 'flags',
-  'dist_cm', 'dist_var_cm2', 'strength', 'n_frames', 'n_valid', 'n_out_of_range', 'tilt_deg', 'pitch_deg', 'roll_deg',
-  'imu_temp_c', 'lidar_temp_c', 'vbat_start_mv', 'vbat_end_mv', 'd0_cm', 'theta0_deg', 'snow_depth_cm'];
-
 /* ---------- generic helpers ---------- */
 
 const $ = id => document.getElementById(id);
@@ -62,39 +45,6 @@ function log(msg, cls = '') {
   if (cls) line.className = cls;
   logEl().prepend(line);
   while (logEl().children.length > 200) logEl().lastChild.remove();
-}
-function crc16ccitt(bytes, seed = 0xffff) { // Zephyr crc16_ccitt: reflected, poly 0x8408
-  let crc = seed;
-  for (const b of bytes) { crc ^= b; for (let i = 0; i < 8; i++) crc = (crc & 1) ? (crc >> 1) ^ 0x8408 : crc >> 1; }
-  return crc;
-}
-function decodeRecords(bytes, schema = RECORD_SCHEMA) {
-  const out = []; const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let i = 0, bad = 0;
-  while (i + schema.size <= bytes.length) {
-    const ok = dv.getUint16(i, true) === schema.magic && bytes[i + 2] === schema.version &&
-      dv.getUint16(i + schema.size - 2, true) === crc16ccitt(bytes.subarray(i, i + schema.size - 2));
-    if (!ok) { bad++; let j = i + 1; while (j + 1 < bytes.length && !(bytes[j] === 0x47 && bytes[j + 1] === 0x53)) j++; if (j + 1 >= bytes.length) break; i = j; continue; } // magic 0x5347 LE = 'G','S'
-    const r = { flags_raw: bytes[i + 3], flags: [] };
-    for (const [b, n] of Object.entries(schema.flags)) if (r.flags_raw & (1 << b)) r.flags.push(n);
-    for (const [name, type, off, opt] of schema.fields) {
-      let v = type === 'u32' ? dv.getUint32(i + off, true) : type === 'u16' ? dv.getUint16(i + off, true) : dv.getInt16(i + off, true);
-      if (opt && opt.none !== undefined && v === opt.none) v = null;
-      else if (type === 'i16' && v === -32768) v = null;
-      else if (opt && opt.scale) v = v / opt.scale;
-      r[name] = v;
-    }
-    out.push(r); i += schema.size;
-  }
-  return { records: out, bad };
-}
-function isoUTC(epoch) { return epoch ? new Date(epoch * 1000).toISOString().slice(0, 19) + 'Z' : ''; }
-function isoLocal(epoch, tzMin) {
-  if (!epoch) return '';
-  const d = new Date((epoch + tzMin * 60) * 1000);
-  const s = d.toISOString().slice(0, 19);
-  const sign = tzMin < 0 ? '-' : '+', a = Math.abs(tzMin);
-  return s + sign + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0');
 }
 function hhmm(min) { return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0'); }
 function parseHHMM(s) { const m = /^(\d{1,2}):(\d{2})$/.exec(s.trim()); if (!m) return null; const v = +m[1] * 60 + +m[2]; return v < 1440 ? v : null; }
@@ -163,25 +113,47 @@ function busy(btn, fn) {
     const label = btn.textContent; setAllEnabled(false); btn.textContent = '処理中…';
     try { const r = await fn(); if (r !== false) toast('完了'); }
     catch (e) { log(e.message, 'err'); toast('失敗: ' + e.message, 'err'); }
-    finally { busyDepth--; btn.textContent = label; setAllEnabled(!!(state.smp && state.smp.connected)); $('btn-csv').disabled = $('btn-raw').disabled = state.records.length === 0; updateEraseButton(); }
+    finally {
+      busyDepth--; btn.textContent = label;
+      setAllEnabled(!!state.smp?.connected);
+      if (!state.smp) clearSession();
+      updateExports();
+    }
   };
 }
-function updateEraseButton() {
-  const ok = state.downloadedThisSession || state.records.length === 0;
-  const b = $('btn-erase');
-  b.disabled = !(state.smp && state.smp.connected) || !state.downloadedThisSession;
-  $('erase-help').textContent = state.downloadedThisSession ? '' : '消去はこのセッションでデータをダウンロードした後に有効になります。';
-  return ok;
+function updateExports() {
+  $('btn-csv').disabled = !state.records.length;
+  $('btn-raw').disabled = !state.result;
 }
-function csvEscape(v) { if (v === null || v === undefined) return ''; const s = String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 
-/* ---------- state ---------- */
-
-const state = { device: null, smp: null, cal: null, site: null, settings: {}, records: [], rawFiles: {}, deviceId: '', timeOk: false, downloadedThisSession: false, pending: null };
-
-/* ---------- connection ---------- */
+function freshState() {
+  return { device: null, smp: null, cal: null, site: null, settings: {}, records: [], rawFiles: {},
+    deviceId: '', timeOk: false, pending: null, result: null, snapshot: null, status: null, sample: null };
+}
+let state = freshState();
+function clearSession() {
+  if (state.cal) state.cal.live.removeEventListener('characteristicvaluechanged', state.cal.listener);
+  state = freshState();
+  for (const id of ['site-name','m-lat','m-lon','m-alt']) $(id).value = '';
+  for (const id of ['health','history','dl-progress','data-summary','data-body','log','tz-info']) $(id).textContent = '';
+  for (const id of ['dev-time','site-info','cal-ref','live-dist','live-vert','live-depth','live-tilt','live-str','live-vbat','live-q']) $(id).textContent = '---';
+  for (const id of ['btn-zero','btn-ref-depth','btn-disconnect']) {
+    const b = $(id);
+    if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b.dataset.label; }
+  }
+  $('depth-sel').value = '0';
+  $('btn-showall').hidden = true;
+  $('live-state').textContent = '停止';
+  renderSettingsForm(); renderSaveFallback(); updateExports(); drawChart();
+}
+function guard(session) {
+  if (session !== state || !session.smp?.connected) throw new Error('接続が切れました。再接続して再取得してください');
+}
 
 async function connect() {
+  if (busyDepth) return;
+  clearSession();
+  const session = state;
   const b = $('btn-connect'); b.disabled = true; b.textContent = '接続中…';
   try {
     const device = await navigator.bluetooth.requestDevice({
@@ -189,21 +161,64 @@ async function connect() {
       optionalServices: [SMP_SERVICE, CAL_SVC],
     });
     state.device = device; state.deviceId = device.name || '';
-    device.addEventListener('gattserverdisconnected', () => setConnected(false));
+    device.addEventListener('gattserverdisconnected', () => {
+      if (session === state) setConnected(false);
+    }, { once: true });
     state.smp = new SMPClient(log);
     await state.smp.connect(device);
-    setConnected(true);
+    guard(session);
+    setConnected(true); setAllEnabled(false);
     log('接続: ' + device.name); toast('接続しました');
     await refreshStatus();
-  } catch (e) { log('接続失敗: ' + e.message, 'err'); toast('接続失敗', 'err'); }
+    guard(session);
+    setAllEnabled(true);
+  } catch (e) {
+    session.smp?.disconnect();
+    if (session === state) setConnected(false);
+    log('接続失敗: ' + e.message, 'err'); toast('接続失敗', 'err'); }
   b.disabled = false; b.textContent = '接続';
 }
 function setConnected(on) {
   $('btn-connect').hidden = on; $('btn-disconnect').hidden = !on;
   $('conn-state').textContent = on ? state.deviceId : '未接続';
   document.querySelectorAll('.needs-conn').forEach(el => el.disabled = !on);
-  if (!on) { state.cal = null; state.downloadedThisSession = false; $('live-state').textContent = '停止'; }
-  updateEraseButton();
+  if (!on) clearSession();
+}
+function showHealth(s) {
+  const el = $('health');
+  if (!s) { el.textContent = '詳細診断は未取得（旧版または通信エラー）'; el.className = 'warn'; return; }
+  const date = v => v ? isoLocal(v, tzMin()).slice(0,19).replace('T',' ') : '不明';
+  const reset = ['電源投入・電圧低下','リセット端子','ソフトウェア','監視タイマー','ロックアップ','致命的エラー','その他'];
+  const left = s.capacity - s.used, mins = state.settings['sg/sched/interval_min'];
+  const days = mins && LE.getU16(mins) ? Math.floor(left * LE.getU16(mins) / 1440) : null;
+  el.className = !s.scanned || !s.mirror || !left || s.halted || s.clock !== 2 ||
+    s.fails || s.bad || s.readErrors || s.railErrors || s.mirrorFails || s.bothFailed || (days != null && days < 30) ? 'warn' : 'status';
+  el.textContent = [
+    'FW ' + s.version + '　次の通番 ' + s.next + '　時計 ' + ['未設定','推定','同期済み'][s.clock],
+    '内蔵 ' + (s.mirror ? '残り ' + left + ' 枠' + (days == null ? '' : '（終日・定時のみで約 ' + days + ' 日）') : '利用不可'),
+    '外部 ' + (s.scanned ? (s.freeKiB === 0xffffffff ? '残量不明' : '残り ' + s.freeKiB + ' KiB') : '書込不可') + '　不正 ' + s.bad + ' 件',
+    '起動後の読取不一致 ' + (s.readErrors ?? 0) + '　センサー電源エラー ' + (s.railErrors ?? 0),
+    '外部失敗 ' + s.fails + '（再試行成功 ' + s.retry + '、未確認 ' + s.lost + '） 内蔵失敗 ' + s.mirrorFails + '　両方失敗 ' + s.bothFailed,
+    '最終保存　外部 ' + date(s.fsTime) + ' / 内蔵 ' + date(s.mirrorTime),
+    '直近起動 ' + reset[s.reset] + '　連続 ' + s.boots + ' 回　次の定時観測 ' + (s.halted ? '停止中' : date(s.scheduled)),
+  ].join('\n');
+}
+async function diagnostics() {
+  const session = state;
+  try { session.status = await session.smp.mirror.status(); }
+  catch (e) { session.status = null; log('診断 ' + e.message, 'warn'); }
+  guard(session);
+  showHealth(session.status);
+  const history = (session.status?.cal || []).map(c => '基準 ' + c.d0 + ' cm　' + c.theta0 +
+    '°　' + (c.epoch ? isoLocal(c.epoch, tzMin()) : '日時不明'));
+  try {
+    const bytes = await session.smp.fs.download(FS_DIR + 'boot.log');
+    guard(session);
+    session.bootLog = bytes;
+    history.push(new TextDecoder().decode(bytes).trim().split('\n').slice(-8).join('\n'));
+  } catch (_) { history.push('起動ログ未取得'); }
+  guard(session);
+  $('history').textContent = history.join('\n');
 }
 async function refreshStatus() {
   try {
@@ -215,6 +230,7 @@ async function refreshStatus() {
   } catch (e) { state.timeOk = false; $('dev-time').textContent = '時刻未設定または取得失敗 (' + e.message + ')'; $('dev-time').className = 'warn'; }
   await loadSettings();
   await loadSite();
+  await diagnostics();
 }
 
 /* ---------- sync: time + tz + location ---------- */
@@ -231,11 +247,15 @@ function getPosition() {
 }
 function phoneTzMin() { return -new Date().getTimezoneOffset(); }
 async function loadSite() {
+  const session = state;
   try {
+    session.siteBytes = null;
     const bytes = await state.smp.fs.download(SITE_FILE);
-    state.site = JSON.parse(new TextDecoder().decode(bytes));
-  } catch (e) { state.site = null; }
-  renderSite();
+    session.siteBytes = bytes;
+    session.site = JSON.parse(new TextDecoder().decode(bytes));
+    if (session.site?.device_id && session.site.device_id !== session.deviceId) throw new Error('サイトの機器名が不一致');
+  } catch (e) { session.site = null; if (e.rc !== 5) log('位置情報を取得できません ' + e.message, 'warn'); }
+  guard(session); renderSite();
 }
 function renderSite() {
   const s = state.site;
@@ -312,23 +332,34 @@ function renderSettingsForm() {
   }
 }
 async function loadSettings() {
+  const session = state;
+  session.settings = {};
+  for (const def of SETTINGS_SCHEMA) {
+    if (def.kind === 'display') $('set-' + def.key).textContent = '未取得';
+    if (def.kind === 'choice' || def.kind === 'hhmm') $('set-' + def.key).selectedIndex = -1;
+  }
   for (const def of SETTINGS_SCHEMA) {
     try {
       const bytes = await state.smp.settings.read(def.key);
-      state.settings[def.key] = bytes;
+      guard(session);
+      if (bytes?.length !== (def.type === 'u32' ? 4 : 2)) throw new Error('長さ不正');
+      session.settings[def.key] = bytes;
       const v = settingValue(def, bytes);
       if (def.kind === 'hhmm') setSelectValue($('set-' + def.key), v, hhmm);
       else if (def.kind === 'choice') setSelectValue($('set-' + def.key), v, x => x + ' 分');
       else if (def.kind === 'display') $('set-' + def.key).textContent = settingDisplay(def, v);
     } catch (e) {
+      guard(session);
       log('設定読込失敗 ' + def.key + ': ' + e.message + (e.rc === 8 ? '（本体 FW が設定グループ未対応: 4d 版が必要）' : ''), 'warn');
       if (e.rc === 8) break;
     }
   }
-  const tz = tzMin(); $('tz-info').textContent = `UTC${tz >= 0 ? '+' : '-'}${hhmm(Math.abs(tz))}（同期時にスマホから自動設定）`;
+  const tz = tzMin(); $('tz-info').textContent = !state.settings['sg/sched/tz_min'] ? '時差未取得・UTC表示' : `UTC${tz >= 0 ? '+' : '-'}${hhmm(Math.abs(tz))}（同期時にスマホから自動設定）`;
   $('cal-ref').textContent = calRef() ? `d0 = ${calRef().d0} cm, θ0 = ${calRef().theta0.toFixed(2)}°` : '未設定（無雪 ZERO か積雪深入力で設定）';
 }
 async function saveSettings() {
+  if (SETTINGS_SCHEMA.some(d => ['choice','hhmm'].includes(d.kind) && $('set-' + d.key).value === ''))
+    throw new Error('設定が未取得です。再読込してください');
   for (const def of SETTINGS_SCHEMA) {
     if (def.kind !== 'hhmm' && def.kind !== 'choice') continue;
     const bytes = settingBytes(def, parseInt($('set-' + def.key).value, 10));
@@ -338,101 +369,133 @@ async function saveSettings() {
   log('設定を保存');
   await loadSettings();
 }
-function tzMin() { const b = state.settings['sg/sched/tz_min']; return b ? LE.getI16(b) : phoneTzMin(); }
+function tzMin() { const b = state.settings['sg/sched/tz_min']; return b ? LE.getI16(b) : 0; }
 function calRef() {
+  if (!state.settings['sg/cal/theta0_cdeg'] || !state.settings['sg/cal/set_epoch']) return null;
   const d0 = state.settings['sg/cal/d0_cm'] ? LE.getU16(state.settings['sg/cal/d0_cm']) : 0;
   const th = state.settings['sg/cal/theta0_cdeg'] ? LE.getI16(state.settings['sg/cal/theta0_cdeg']) / 100 : 0;
-  return d0 ? { d0, theta0: th } : null;
+  return d0 ? { d0, theta0: th, epoch: LE.getU32(state.settings['sg/cal/set_epoch']) } : null;
 }
 
 /* ---------- data ---------- */
 
-async function listRecordFiles() {
-  const names = [];
-  const now = new Date(); let y = now.getUTCFullYear(), m = now.getUTCMonth() + 1, missing = 0;
-  for (let k = 0; k < 36 && missing < 3; k++) {
-    const name = `${FS_DIR}rec_${y}${String(m).padStart(2, '0')}.bin`;
-    try { const st = await state.smp.fs.stat(name); names.push({ name, len: st.len }); missing = 0; }
-    catch (e) { missing++; }
-    if (--m === 0) { m = 12; y--; }
+function snapshotAtRead() {
+  const val = name => state.settings['sg/sched/' + name] ? LE.getU16(state.settings['sg/sched/' + name]) : null;
+  return {
+    deviceId: state.deviceId, collected: new Date().toISOString(), transport: 'BLE', version: APP_VERSION,
+    status: state.status, history: state.status?.cal ?? (calRef() ? [calRef()] : []),
+    site: state.site, tz: tzMin(), start: val('start_min'), end: val('end_min'), interval: val('interval_min'),
+  };
+}
+async function listRecordFiles(session, warnings) {
+  const files = [];
+  if (session.status) {
+    if (!session.status.mounted) return files;
+    for (let off = 0; off < 2048; off++) {
+      guard(session);
+      try {
+        const f = await session.smp.mirror.file(off);
+        if (!f.name) return files;
+        if (!dataTools.filePattern.test(f.name) || files.some(x => x.name === f.name)) throw new Error('ファイル名不正・重複');
+        files.push(f);
+      } catch (e) { warnings.push('一覧が途中で終了 ' + e.message); return files; }
+    }
+    warnings.push('ファイル一覧の上限です');
+  } else {
+    warnings.push('詳細診断なし。旧版用に直近36か月と時刻なしだけを検索します。全件確認にはUSB回収を使ってください');
+    const d = new Date();
+    for (let i = -1; i < 36; i++) {
+      guard(session);
+      const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+      const name = 'rec_' + (i < 0 ? 'notime' : date.toISOString().slice(0,7).replace('-', '')) + '.bin';
+      try {
+        const st = await session.smp.fs.stat(FS_DIR + name);
+        if (!Number.isSafeInteger(st.len) || st.len < 0) throw new Error('長さ不正');
+        files.push({ name, len: st.len });
+      } catch (e) {
+        if (e.rc !== 5) { warnings.push('外部の照会中断 ' + name + ' ' + e.message); break; }
+      }
+    }
   }
-  try { const st = await state.smp.fs.stat(FS_DIR + 'rec_notime.bin'); names.push({ name: FS_DIR + 'rec_notime.bin', len: st.len }); } catch (e) { /* none */ }
-  return names;
+  return files;
 }
 async function downloadAll() {
-  {
-    const files = await listRecordFiles();
-    log(`ファイル ${files.length} 件: ` + files.map(f => `${f.name.split('/').pop()} (${f.len} B)`).join(', '));
-    state.records = []; state.rawFiles = {};
-    for (const f of files) {
-      const t0 = Date.now();
-      const bytes = await state.smp.fs.download(f.name, (o, t) => { $('dl-progress').textContent = `${f.name.split('/').pop()}: ${o}/${t} B`; });
-      state.rawFiles[f.name.split('/').pop()] = bytes;
-      const { records, bad } = decodeRecords(bytes);
-      if (bad) log(`${f.name}: 不正レコード ${bad} 件をスキップ`, 'warn');
-      state.records.push(...records);
-      log(`${f.name.split('/').pop()}: ${records.length} 件 (${((Date.now() - t0) / 1000).toFixed(1)} 秒)`);
+  const session = state, warnings = [], raw = {};
+  const progress = s => { guard(session); $('dl-progress').textContent = s; };
+  Object.assign(session, { pending:null, records:[], rawFiles:{}, result:null, snapshot:null, bootLog:null });
+  renderSaveFallback(); renderData();
+  progress('設定・診断を取得中');
+  await loadSettings(); await loadSite(); await diagnostics(); guard(session);
+  const snapshot = snapshotAtRead();
+  if (!session.settings['sg/sched/tz_min']) warnings.push('時差未取得のためUTC表示です');
+  if (Object.keys(session.settings).length !== SETTINGS_SCHEMA.length) warnings.push('一部の設定が未取得です');
+  if (session.siteBytes) raw['site.json'] = session.siteBytes;
+  if (session.bootLog) raw['boot.log'] = session.bootLog;
+  if (snapshot.status?.mounted) {
+    try { raw['boot.log.1'] = await session.smp.fs.download(FS_DIR + 'boot.log.1'); }
+    catch (e) { if (e.rc !== 5) warnings.push('旧起動ログ未取得 ' + e.message); }
+  }
+  progress('記録一覧を取得中');
+  const files = await listRecordFiles(session, warnings);
+  async function fetchOne(name, read) {
+    guard(session);
+    try { raw[name] = await read(); }
+    catch (e) {
+      if (e.partial) raw[name] = e.partial;
+      warnings.push(name + ' 取得不完全 ' + e.message);
     }
-    await mergeMirror();
-    state.records.sort((a, b) => (a.epoch - b.epoch) || (a.seq - b.seq));
-    $('dl-progress').textContent = `合計 ${state.records.length} 件`;
-    renderData();
-    /* One step for the field: the CSV is saved right away, and only then may ERASE be used. */
-    if (state.records.length) {
-      const how = await exportCSV();
-      log(how === 'download' ? 'CSV を保存しました（端末のダウンロードフォルダ）'
-        : 'CSV を用意しました。下の「共有して保存」から保存してください', how === 'download' ? '' : 'warn');
-    } else log('レコードがありません（CSV は作成しません）');
-    state.downloadedThisSession = true;
   }
-}
-/*
- * The record files have lost stretches of records on some units while the
- * internal-flash mirror kept them all, so read the mirror too and add what
- * the files lack. Older firmware has no mirror command: skip quietly.
- */
-async function mergeMirror() {
-  let bytes;
-  try {
-    bytes = await state.smp.mirror.download((o, t) => { $('dl-progress').textContent = `控え: ${o}/${t} 件`; });
-  } catch (e) {
-    if (e.rc === 8 || e.rc === 5 || e.rc === 3) log('本体内の控えは読めません（FW が未対応）');
-    else log('本体内の控えの読み出しに失敗: ' + e.message, 'warn');
-    return;
+  await fetchOne('mirror.bin', () => session.smp.mirror.download((n,t) => progress('内蔵 ' + n + '/' + t + ' 件'), snapshot.status?.used));
+  for (const f of files) {
+    await fetchOne(f.name, () => session.smp.fs.download(FS_DIR + f.name, (n,t) => progress(f.name + ' ' + n + '/' + t + ' B'), f.len));
   }
-  state.rawFiles['mirror.bin'] = bytes;
-  const { records, bad } = decodeRecords(bytes);
-  if (bad) log(`控え: 不正レコード ${bad} 件をスキップ`, 'warn');
-  const key = r => r.seq + ':' + r.epoch;
-  const have = new Set(state.records.map(key));
-  const add = records.filter(r => !have.has(key(r)));
-  state.records.push(...add);
-  log(`控え: ${records.length} 件` + (add.length ? `（ファイルに無い ${add.length} 件を補いました）` : '（ファイルと一致）'), add.length ? 'warn' : '');
+  if (snapshot.status) {
+    try {
+      const after = await session.smp.mirror.status();
+      if (['next','used','valid','external','mounted','scanned','mirror'].some(k => after[k] !== snapshot.status[k]) ||
+          after.uptime < snapshot.status.uptime || JSON.stringify(snapshot.history) !== JSON.stringify(after.cal))
+        warnings.push('回収中に記録または基準が変化しました。もう一度取得してください');
+    } catch (e) { warnings.push('終了時の件数未確認 ' + e.message); }
+  }
+  guard(session);
+  const result = dataTools.check(raw, snapshot, warnings);
+  Object.assign(session, { records:result.records, rawFiles:raw, snapshot, result });
+  renderData();
+  $('dl-progress').className = warnings.length ? 'warn' : 'help';
+  progress([result.report.summary, ...warnings].join('\n'));
+  warnings.forEach(w => log(w, 'warn'));
+  if (session.records.length) {
+    const how = await exportCSV();
+    guard(session);
+    toast(saveMessage(how));
+  } else toast('CSV対象なし。取得した原本と診断をZIPで保管してください', 'err');
+  return false;
 }
-function qualityFlags(r, intervalMin, prev) {
+function qualityFlags(r, prev) {
   const q = [];
+  if (r.conflict) q.push('通番競合');
   if (r.dist_cm === null) q.push('測距なし');
   if (r.n_frames && r.n_valid < r.n_frames * 0.5) q.push('有効率低');
   if (r.dist_var_cm2 !== null && r.dist_var_cm2 > 4) q.push('ばらつき大');
   if (r.n_frames && r.n_out_of_range > r.n_frames * 0.5) q.push('レンジ外多');
   if (!r.flags.includes('time_synced')) q.push(r.flags.includes('time_estimated') ? '時刻推定' : '時刻なし');
-  if (prev && intervalMin && r.epoch && prev.epoch && (r.epoch - prev.epoch) > intervalMin * 60 * 1.5 && !r.flags.includes('manual')) q.push('欠測あり');
+  if (prev && !r.flags.includes('manual') && dataTools.scheduleGap(prev.epoch, r.epoch, state.snapshot)) q.push('時刻逆転・欠測候補');
   if (r.vbat_end_mv && r.vbat_end_mv < 4400) q.push('電池低');
   return q;
 }
-function derived(r) {
-  const c = calRef();
-  if (!c || r.dist_cm === null || r.tilt_deg === null) return { d0: c ? c.d0 : null, theta0: c ? c.theta0 : null, depth: null };
-  return { d0: c.d0, theta0: c.theta0, depth: +((c.d0 - r.dist_cm) * Math.cos(r.tilt_deg * Math.PI / 180)).toFixed(1) };
-}
+function derived(r) { return dataTools.derived(r, state.snapshot); }
 function renderData() {
-  const tz = tzMin();
-  const iv = state.settings['sg/sched/interval_min'] ? LE.getU16(state.settings['sg/sched/interval_min']) : 0;
+  const tz = state.snapshot?.tz ?? 0;
   const tb = $('data-body'); tb.innerHTML = '';
   let prev = null, nWarn = 0;
   const limit = state.showAll ? 5000 : 30;
   const rows = [];
-  for (const r of state.records) { const q = qualityFlags(r, iv, prev); if (q.length) nWarn++; rows.push([r, q]); prev = r; }
+  for (const r of state.records) {
+    const q = qualityFlags(r, prev);
+    if (q.length) nWarn++;
+    rows.push([r, q]);
+    if (r.epoch && !r.flags.includes('manual')) prev = r;
+  }
   for (const [r, q] of rows.slice(-limit)) {
     const d = derived(r);
     const tr = document.createElement('tr'); if (q.length) tr.className = 'warnrow';
@@ -442,22 +505,22 @@ function renderData() {
     if (q.length) { const tq = document.createElement('tr'); tq.className = 'warnrow flagrow'; tq.innerHTML = `<td colspan="6">要確認: ${q.join('、')}</td>`; tb.appendChild(tq); }
   }
   $('data-summary').textContent = `${state.records.length} 件、要確認 ${nWarn} 件（一覧は新しい ${Math.min(limit, rows.length)} 件、現地時刻 月-日 時:分）`;
-  $('btn-showall').hidden = state.records.length <= 30; $('btn-showall').textContent = state.showAll ? '新しい 30 件だけ表示' : 'すべて表示';
+  $('btn-showall').hidden = state.records.length <= 30; $('btn-showall').textContent = state.showAll ? '新しい 30 件だけ表示' : (state.records.length > 5000 ? '新しい 5000 件を表示' : 'すべて表示');
   drawChart();
-  $('btn-csv').disabled = $('btn-raw').disabled = state.records.length === 0;
+  updateExports();
 }
 function drawChart() {
   const cv = $('chart'), ctx = cv.getContext('2d');
   const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = 220 * devicePixelRatio;
   ctx.clearRect(0, 0, W, H);
-  const rs = state.records.filter(r => r.epoch && r.dist_cm !== null);
+  const rs = state.records.filter(r => r.epoch && r.dist_cm !== null).sort((a,b) => a.epoch - b.epoch);
   if (rs.length < 2) return;
   const t0 = rs[0].epoch, t1 = rs[rs.length - 1].epoch || t0 + 1;
   const pad = 40 * devicePixelRatio;
-  const c = calRef();
+  const c = rs.every(r => derived(r).depth !== null);
   const ys = rs.map(r => c ? derived(r).depth : r.dist_cm);
   const ymin = Math.min(...ys), ymax = Math.max(...ys), yr = (ymax - ymin) || 1;
-  const X = e => pad + (e - t0) / (t1 - t0) * (W - 2 * pad), Y = v => H - pad - (v - ymin) / yr * (H - 2 * pad);
+  const X = e => pad + (e - t0) / (t1 - t0 || 1) * (W - 2 * pad), Y = v => H - pad - (v - ymin) / yr * (H - 2 * pad);
   ctx.font = `${12 * devicePixelRatio}px sans-serif`; ctx.fillStyle = '#666';
   ctx.fillText(c ? '積雪深 cm' : '斜距離 cm', 4, 14 * devicePixelRatio);
   ctx.fillText(String(ymax), 4, Y(ymax) + 4); ctx.fillText(String(ymin), 4, Y(ymin) + 4);
@@ -465,10 +528,15 @@ function drawChart() {
   rs.forEach((r, i) => { const x = X(r.epoch), y = Y(ys[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
   ctx.stroke();
   ctx.fillStyle = '#d32f2f';
-  const iv = state.settings['sg/sched/interval_min'] ? LE.getU16(state.settings['sg/sched/interval_min']) : 0;
-  rs.forEach((r, i) => { if (i && iv && r.epoch - rs[i - 1].epoch > iv * 90) ctx.fillRect(X(rs[i - 1].epoch), pad, Math.max(2, X(r.epoch) - X(rs[i - 1].epoch)), 4 * devicePixelRatio); });
+  let lastAuto;
+  for (const r of rs) {
+    if (r.flags.includes('manual')) continue;
+    if (lastAuto && dataTools.scheduleGap(lastAuto.epoch, r.epoch, state.snapshot))
+      ctx.fillRect(X(lastAuto.epoch), pad, Math.max(2, X(r.epoch) - X(lastAuto.epoch)), 4 * devicePixelRatio);
+    lastAuto = r;
+  }
   ctx.fillStyle = '#666';
-  ctx.fillText(isoLocal(t0, tzMin()).slice(0, 16), pad, H - 8); ctx.fillText(isoLocal(t1, tzMin()).slice(0, 16), W - pad - 130 * devicePixelRatio, H - 8);
+  ctx.fillText(isoLocal(t0, state.snapshot.tz).slice(0, 16), pad, H - 8); ctx.fillText(isoLocal(t1, state.snapshot.tz).slice(0, 16), W - pad - 130 * devicePixelRatio, H - 8);
 }
 /* CSV text encoding. UTF-8 with a BOM is the default; some Japanese apps on the
  * phone ignore the BOM and show mojibake, so Shift_JIS (CP932) can be picked in
@@ -513,56 +581,46 @@ const CSV_ENCODINGS = {
 };
 function csvEncoding() { const v = $('csv-enc') && $('csv-enc').value; return CSV_ENCODINGS[v] ? v : 'utf8bom'; }
 function csvBlob(text) { return CSV_ENCODINGS[csvEncoding()].blob(text); }
-function csvText() {
-  const tz = tzMin(), s = state.site || {};
-  const lines = [CSV_COLUMNS.join(',')];
-  for (const r of state.records) {
-    const d = derived(r);
-    const row = { device_id: state.deviceId, site_name: s.name ?? '', lat: s.lat ?? '', lon: s.lon ?? '', alt_m: s.alt_m ?? '', tz_offset_min: tz,
-      time_utc: isoUTC(r.epoch), time_local: isoLocal(r.epoch, tz), seq: r.seq, flags: r.flags.join('|'),
-      dist_cm: r.dist_cm, dist_var_cm2: r.dist_var_cm2, strength: r.strength, n_frames: r.n_frames, n_valid: r.n_valid, n_out_of_range: r.n_out_of_range,
-      tilt_deg: r.tilt_deg, pitch_deg: r.pitch_deg, roll_deg: r.roll_deg, imu_temp_c: r.imu_temp_c, lidar_temp_c: r.lidar_temp_c,
-      vbat_start_mv: r.vbat_start_mv, vbat_end_mv: r.vbat_end_mv, d0_cm: d.d0, theta0_deg: d.theta0, snow_depth_cm: d.depth };
-    lines.push(CSV_COLUMNS.map(c => csvEscape(row[c])).join(','));
-  }
-  return lines.join('\r\n') + '\r\n';   /* CRLF: what spreadsheet apps expect */
+function saveMessage(how) {
+  if (how === 'abort') return '保存をキャンセルしました';
+  return how === 'pending' ? '「共有して保存」から保存してください' : '保存先でファイルを開いて確認してください';
 }
+function csvText() { return dataTools.csvText(state.records, state.snapshot); }
 async function exportCSV() {
   const text = csvText();
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const how = await saveFiles([{ name: `${state.deviceId || 'snowgauge'}_${stamp}.csv`, blob: csvBlob(text) }], text);
-  log(`CSV ${how === 'pending' ? '作成' : '保存'}: ${state.records.length} 件（${CSV_ENCODINGS[csvEncoding()].label}）`);
-  return how;
+  return saveFiles([{ name: dataTools.fileId(state.snapshot) + '.csv', blob: csvBlob(text) }], text);
 }
 async function exportRaw() {
-  const list = Object.entries(state.rawFiles).map(([name, bytes]) =>
-    ({ name: `${state.deviceId || 'snowgauge'}_${name}`, blob: new Blob([bytes], { type: 'application/octet-stream' }) }));
-  if (state.site) list.push({ name: `${state.deviceId || 'snowgauge'}_site.json`, blob: new Blob([JSON.stringify(state.site, null, 2)], { type: 'application/json' }) });
-  if (!list.length) throw new Error('保存できる生データがありません');
-  return saveFiles(list);
+  const blob = dataTools.archive(state.rawFiles, state.snapshot, state.result);
+  return saveFiles([{ name: dataTools.fileId(state.snapshot) + '.zip', blob }]);
 }
 
 /* ---------- calibration (custom GATT) ---------- */
 
 async function calConnect() {
   if (state.cal) return state.cal;
+  const session = state;
   let svc;
   try { svc = await state.device.gatt.getPrimaryService(CAL_SVC); }
   catch (e) { throw new Error('キャリブレーション用サービスが本体にありません（FW 4d 版が必要）'); }
   const live = await svc.getCharacteristic(CAL_LIVE);
   const ctrl = await svc.getCharacteristic(CAL_CTRL);
   const status = await svc.getCharacteristic(CAL_STATUS);
-  live.addEventListener('characteristicvaluechanged', ev => {
+  const listener = ev => {
+    if (session !== state) return;
     const dv = ev.target.value;
     const dist = dv.getUint16(0, true), str = dv.getUint16(2, true), tilt = dv.getInt16(4, true) / 100, vbat = dv.getUint16(6, true), nv = dv.getUint8(8), nf = dv.getUint8(9), v = dv.getUint16(10, true);
+    state.sample = { dist, tilt, nv, nf, v, at:Date.now() };
     $('live-dist').textContent = dist === 0xffff ? '---' : dist;
-    $('live-vert').textContent = dist === 0xffff ? '---' : (dist * Math.cos(tilt * Math.PI / 180)).toFixed(0);
-    $('live-tilt').textContent = tilt.toFixed(2); $('live-str').textContent = str; $('live-vbat').textContent = vbat; $('live-q').textContent = `${nv}/${nf}, var ${v}`;
+    $('live-vert').textContent = dist === 0xffff || tilt === -327.68 ? '---' : (dist * Math.cos(tilt * Math.PI / 180)).toFixed(0);
+    $('live-tilt').textContent = tilt === -327.68 ? '---' : tilt.toFixed(2); $('live-str').textContent = state.deviceId.startsWith('SG-TSD-') ? '対象外' : str; $('live-vbat').textContent = vbat; $('live-q').textContent = `${nv}/${nf}, var ${v}`;
     const c = calRef();
-    $('live-depth').textContent = (c && dist !== 0xffff) ? ((c.d0 - dist) * Math.cos(tilt * Math.PI / 180)).toFixed(1) : '---';
-  });
+    $('live-depth').textContent = (c && dist !== 0xffff && tilt !== -327.68) ? ((c.d0 - dist) * Math.cos(tilt * Math.PI / 180)).toFixed(1) : '---';
+  };
   await live.startNotifications();
-  state.cal = { live, ctrl, status };
+  guard(session);
+  live.addEventListener('characteristicvaluechanged', listener);
+  state.cal = { live, ctrl, status, listener };
   return state.cal;
 }
 async function calCmd(bytes) { const c = await calConnect(); await c.ctrl.writeValue(new Uint8Array(bytes)); }
@@ -571,7 +629,7 @@ async function calStatus() {
   const d0 = dv.getUint16(0, true), th = dv.getInt16(2, true) / 100, ep = dv.getUint32(4, true), live = dv.getUint8(8), res = dv.getInt8(9), busyFlag = dv.getUint8(10), seq = dv.getUint8(11);
   $('live-state').textContent = live ? '動作中（センサ通電中、5 分で自動停止）' : '停止';
   $('cal-ref').textContent = d0 ? `d0 = ${d0} cm, θ0 = ${th.toFixed(2)}°` : '未設定（無雪 ZERO か積雪深入力で設定）';
-  return { d0, th, live, res, busy: busyFlag, seq };
+  return { d0, th, ep, live, res, busy: busyFlag, seq };
 }
 /* Send a control command and wait for the device to finish it (busy flag + seq). */
 async function calRun(bytes, timeoutMs = 15000) {
@@ -584,19 +642,35 @@ async function calRun(bytes, timeoutMs = 15000) {
   while ((st.busy || st.seq !== want) && Date.now() < end);
   if (st.busy || st.seq !== want) throw new Error('本体の応答がありません（タイムアウト）');
   if (st.res) {
-    const msg = { '-13': 'ダウンロード前の消去は拒否されました', '-61': '測距か傾斜が取れていません', '-5': '本体 I/O エラー' }[String(st.res)] || ('本体エラー ' + st.res);
+    const msg = { '-34': '距離・傾斜が不安定または基準範囲外です。設置を再確認してください', '-61': '測距か傾斜が取れていません', '-5': '本体 I/O エラー' }[String(st.res)] || ('本体エラー ' + st.res);
     throw new Error(msg);
   }
   return st;
 }
 async function liveOn() { await calRun([0x01], 5000); }
-async function liveOff() { await calRun([0x00], 5000); }
+async function liveOff() { await calRun([0x00], 5000); state.sample = null; }
 /* Reference: ZERO on bare ground (depth 0) or from a probed snow depth. */
 async function setReference(depthCm) {
-  log(depthCm ? `基準設定中（現在の積雪深 ${depthCm} cm、約 3 秒）` : 'ZERO 実行中（約 3 秒）');
-  await calRun(depthCm ? [0x11, depthCm & 255, depthCm >> 8] : [0x10]);
+  const s = state.sample;
+  if (!s || Date.now() - s.at > 3000 || s.dist === 0xffff || s.nv < 5 ||
+      s.nv * 2 < s.nf || s.v > 4 || Math.abs(s.tilt) >= 60)
+    throw new Error('ライブ開始後、距離・傾斜・有効数が安定してから操作してください');
+  const d0 = Math.round(s.dist + depthCm / Math.cos(s.tilt * Math.PI / 180)), old = calRef();
+  const unusual = d0 < 50 || (old && Math.abs(d0 - old.d0) > 30);
+  const note = unusual ? '警告　近距離の反射または大幅な変更です。実測した設置距離と照合してください。\n' : '';
+  if (!confirm(note + '距離 ' + s.dist + ' cm、傾斜 ' + s.tilt + '°、有効 ' + s.nv + '/' + s.nf +
+      '\n現在の積雪深 ' + depthCm + ' cm、基準 ' + (old?.d0 ?? '未設定') + ' → 約 ' + d0 + ' cm\nこの値で基準を設定しますか？')) return false;
+  const checked = !!state.status;
+  if (!checked && unusual) throw new Error('旧版または診断未取得のため大幅な基準変更は保留します');
+  const cmd = checked ? [0x12, ...LE.u16(depthCm), ...LE.u16(s.dist)]
+    : depthCm ? [0x11, ...LE.u16(depthCm)] : [0x10];
+  const after = await calRun(cmd, 35000);
   await loadSettings();
-  log('基準を保存しました');
+  const saved = calRef();
+  if (!saved || saved.d0 !== after.d0 || saved.theta0 !== after.th || saved.epoch !== after.ep ||
+      Math.abs(saved.d0 - d0) > 5) throw new Error('基準の照合に失敗しました。再接続して確認してください');
+  await diagnostics();
+  log('基準の読み戻しを確認しました');
 }
 /* Two taps at least 1.5 s apart (glove bounce / impatient re-taps do not count), within 6 s. */
 function twoTap(btn, label, action) {
@@ -605,16 +679,10 @@ function twoTap(btn, label, action) {
     if (now - +btn.dataset.armed < 1500) return;
     delete btn.dataset.armed; btn.textContent = label; action(); return;
   }
-  btn.dataset.armed = String(now); btn.textContent = '確認: 1.5 秒後にもう一度押すと実行';
+  btn.dataset.label = label; btn.dataset.armed = String(now); btn.textContent = '確認: 1.5 秒後にもう一度押すと実行';
   toast('もう一度押すと実行します（1.5 秒後から有効）');
   setTimeout(() => { if (btn.dataset.armed === String(now)) { delete btn.dataset.armed; btn.textContent = label; } }, 6000);
 }
-async function doErase() {
-  if (!state.downloadedThisSession && state.records.length === 0) throw new Error('先にデータをダウンロードしてください');
-  await calRun([0x20, 0x45, 0x52, 0x41, 0x53, 0x45], 30000);
-  log('全レコードを消去しました', 'warn'); state.records = []; state.rawFiles = {}; renderData();
-}
-
 
 /* ---------- demo mode (?demo=1): sample data without a device, for docs/training ---------- */
 
@@ -641,9 +709,20 @@ function enterDemo() {
   state.settings = { 'sg/sched/start_min': LE.u16(17 * 60), 'sg/sched/end_min': LE.u16(5 * 60), 'sg/sched/interval_min': LE.u16(180),
     'sg/sched/tz_min': LE.i16(540), 'sg/cal/d0_cm': LE.u16(232), 'sg/cal/theta0_cdeg': LE.i16(220), 'sg/cal/set_epoch': LE.u32(Math.floor(Date.now() / 1000) - 12 * 86400) };
   state.site = { name: 'デモ観測点', lat: 36.8612, lon: 138.7830, alt_m: 1250, accuracy_m: 6, source: 'gps', tz_min: 540, set_at: new Date().toISOString() };
-  state.records = demoRecords(); state.downloadedThisSession = true; state.timeOk = true;
+  state.records = demoRecords(); state.snapshot = snapshotAtRead(); state.timeOk = true;
+  $('nosupport').hidden = true;
+  $('app-version').textContent += '　デモ表示';
   $('conn-state').textContent = 'SG-DEMO'; $('btn-connect').hidden = true; $('btn-disconnect').hidden = false;
-  document.querySelectorAll('.needs-conn').forEach(el => el.disabled = false);
+  // The demo has no SMP connection. Keep controls useful for training
+  // without executing any device or location request.
+  $('btn-disconnect').textContent = 'デモ終了';
+  $('btn-disconnect').onclick = () => location.replace(location.pathname);
+  document.querySelectorAll('.needs-conn').forEach(el => {
+    el.disabled = false;
+    if (el.tagName === 'BUTTON') el.onclick = () => toast('デモ表示のため本体への操作はできません');
+  });
+  $('btn-download').onclick = $('btn-csv').onclick;
+  $('history').textContent = 'デモ表示では実機の履歴は取得しません。';
   $('dev-time').textContent = new Date().toISOString().slice(0, 19) + 'Z（スマホとの差 +1 秒）'; $('dev-time').className = 'ok';
   renderSite();
   for (const def of SETTINGS_SCHEMA) {
@@ -657,7 +736,7 @@ function enterDemo() {
   $('live-dist').textContent = 198; $('live-vert').textContent = 198; $('live-depth').textContent = '34.0'; $('live-tilt').textContent = '2.21';
   $('live-str').textContent = 4870; $('live-vbat').textContent = 5812; $('live-q').textContent = '10/10, var 0';
   $('dl-progress').textContent = '合計 ' + state.records.length + ' 件（デモデータ）';
-  renderData(); updateEraseButton();
+  renderData();
   log('デモ表示モード: 本体には接続していません。?demo=1 を外すと通常動作に戻ります', 'warn');
 }
 
@@ -679,12 +758,12 @@ if (typeof window !== 'undefined') window.addEventListener('load', () => {
   $('btn-settings-reload').onclick = busy($('btn-settings-reload'), loadSettings);
   $('btn-download').onclick = busy($('btn-download'), downloadAll);
   $('btn-showall').onclick = () => { state.showAll = !state.showAll; renderData(); };
-  const saveClick = (fn, done) => async () => {
-    try { const how = await fn(); toast(how === 'pending' ? '保存の準備ができました。「共有して保存」へ' : done); }
+  const saveClick = fn => async () => {
+    try { const how = await fn(); toast(saveMessage(how)); }
     catch (e) { log(e.message, 'err'); toast('失敗: ' + e.message, 'err'); }
   };
-  $('btn-csv').onclick = saveClick(exportCSV, 'CSV をもう一度保存しました');
-  $('btn-raw').onclick = saveClick(exportRaw, '生データを保存しました');
+  $('btn-csv').onclick = saveClick(exportCSV);
+  $('btn-raw').onclick = saveClick(exportRaw);
   $('btn-share').onclick = async () => {
     if (!state.pending || !state.pending.list.length) return;
     try { await shareFiles(state.pending.list); toast('共有しました'); }
@@ -708,16 +787,15 @@ if (typeof window !== 'undefined') window.addEventListener('load', () => {
   $('csv-enc').onchange = () => { try { localStorage.setItem('sg-csv-enc', $('csv-enc').value); } catch (e) { /* not remembered */ } };
   renderSaveFallback();
   $('btn-live-on').onclick = busy($('btn-live-on'), liveOn); $('btn-live-off').onclick = busy($('btn-live-off'), liveOff);
-  $('btn-cal-status').onclick = busy($('btn-cal-status'), calStatus);
+  $('btn-cal-status').onclick = busy($('btn-cal-status'), async () => { await calStatus(); await diagnostics(); });
   $('btn-zero').onclick = () => twoTap($('btn-zero'), 'ZERO（無雪の地面）', busy($('btn-zero'), () => setReference(0)));
   $('btn-ref-depth').onclick = () => twoTap($('btn-ref-depth'), '積雪深で基準設定', busy($('btn-ref-depth'), () => setReference(parseInt($('depth-sel').value, 10))));
-  $('btn-erase').onclick = () => twoTap($('btn-erase'), '全レコード消去', busy($('btn-erase'), doErase));
   $('depth-sel').innerHTML = Array.from({ length: 401 }, (_, i) => `<option value="${i}">${i} cm</option>`).join('');
   window.addEventListener('resize', () => state.records.length && drawChart());
   $('app-version').textContent = 'アプリ版 ' + APP_VERSION;
-  if (new URLSearchParams(location.search).get('demo')) { setTimeout(enterDemo, 50); }
+  if (new URLSearchParams(location.search).get('demo')) enterDemo();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').then(reg => {
+    navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(reg => {
       reg.addEventListener('updatefound', () => {
         const w = reg.installing;
         w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('新しい版を取得しました。次回起動時に切り替わります'); });
